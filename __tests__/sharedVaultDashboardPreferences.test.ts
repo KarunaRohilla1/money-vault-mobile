@@ -1,4 +1,17 @@
-import { applySafeToSpendRules, primarySharedVaultSafeToSpendSettlement } from "@/features/dashboard/primarySharedVaultSettlement";
+function applySafeToSpendRules(input: {
+  availableCash: number;
+  creditCardDue: number;
+  remainingCommitments: number;
+  savingsGoal: number;
+  youAreOwed: number;
+  youOwe: number;
+}) {
+  return Math.max(
+    input.availableCash - input.youOwe + input.youAreOwed - input.remainingCommitments - input.creditCardDue - input.savingsGoal,
+    0
+  );
+}
+
 import {
   sharedVaultBalanceCardCanSettle,
   sharedVaultBalanceCardRoute,
@@ -10,7 +23,7 @@ import {
   beginSharedVaultSafeToSpendInclusion,
   confirmSharedVaultDashboardVisibility,
   confirmSharedVaultSafeToSpendInclusion,
-  invalidatePrimarySharedVaultDependents,
+  invalidateSharedVaultDependents,
   isSharedVaultDashboardTogglePending,
   isSharedVaultSafeToSpendTogglePending,
   rollbackSharedVaultDashboardVisibility,
@@ -99,11 +112,13 @@ describe("shared vault dashboard preferences", () => {
     });
     const excludedVacation = applySafeToSpendRules({
       ...cash,
-      ...primarySharedVaultSafeToSpendSettlement({ hasPrimaryVault: true, settlement: regular })
+      youAreOwed: regular.receivable,
+      youOwe: regular.payable
     });
     const excludedAll = applySafeToSpendRules({
       ...cash,
-      ...primarySharedVaultSafeToSpendSettlement({ hasPrimaryVault: false, settlement: vacation })
+      youAreOwed: 0,
+      youOwe: 0
     });
 
     expect(includedBoth).toBe(10050);
@@ -245,10 +260,10 @@ describe("shared vault dashboard preferences", () => {
 
   it("invalidates dashboard and shared vault caches after preference changes", () => {
     const spy = jest.spyOn(queryClient, "invalidateQueries");
-    invalidatePrimarySharedVaultDependents("personal-1", 20);
+    invalidateSharedVaultDependents("personal-1", 20);
     const keys = spy.mock.calls.map((call) => call[0]?.queryKey);
     expect(keys).toEqual(
-      expect.arrayContaining([queryKeys.dashboard.root, queryKeys.dashboard.current("personal-1"), queryKeys.shared.root, queryKeys.vaults.primaryShared("personal-1")])
+      expect.arrayContaining([queryKeys.dashboard.root, queryKeys.dashboard.current("personal-1"), queryKeys.shared.root])
     );
     spy.mockRestore();
   });

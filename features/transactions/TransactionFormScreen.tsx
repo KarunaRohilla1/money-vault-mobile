@@ -1,15 +1,15 @@
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
-import { Pressable, Text, TextInput, View } from "react-native";
+import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { z } from "zod";
 
 import { Screen } from "@/components/layout/Screen";
 import { BottomSheet, ErrorView, LoadingSkeleton, PrimaryButton, SecondaryButton } from "@/components/ui";
 import { useAccountsQuery } from "@/features/accounts/api";
 import { useCategoriesQuery } from "@/features/categories/api";
-import { useSettingsQuery } from "@/features/settings/api";
+import { useSettingsQuery, useSharedVaultMemberAccountsQuery } from "@/features/settings/api";
 import { useSharedExpensesQuery } from "@/features/shared/api";
 import { sharedRoutes } from "@/features/shared/routes";
 import { canManageSharedExpense, findSharedExpenseById, mapSharedExpenseToFormValues } from "@/features/shared/sharedTransactionsModel";
@@ -27,9 +27,11 @@ import {
   amountError,
   buildTransactionPayload,
   defaultSplitValues,
+  groupMemberAccountsByOwner,
   hasTransactionFormErrors,
   rebalanceTwoParticipantAmounts,
   rebalanceTwoParticipantPercentages,
+  resolveSelectedAccountDisplay,
   splitPreview,
   type SplitPreviewItem,
   transactionFormErrors,
@@ -170,6 +172,26 @@ export function TransactionFormScreen({ returnRoute, sharedEditMode = false, tra
       )
     : categoryOptions;
   const isSharedExpense = selectedType === "Expense" && selectedScope === "Shared";
+  const activeSharedVaultId = isSharedVault
+    ? (vaultId ? Number(vaultId) : null)
+    : (isSharedExpense && selectedSharedVaultId > 0 ? selectedSharedVaultId : null);
+  const memberAccountsQuery = useSharedVaultMemberAccountsQuery(
+    token,
+    activeSharedVaultId,
+    Boolean(activeSharedVaultId)
+  );
+  const memberAccounts = memberAccountsQuery.data?.accounts ?? [];
+  const groupedMemberAccounts = useMemo(
+    () => groupMemberAccountsByOwner(memberAccounts, authenticatedVault ? Number(authenticatedVault.id) : null),
+    [memberAccounts, authenticatedVault]
+  );
+  const selectedAccountDisplay = resolveSelectedAccountDisplay({
+    accountId: formValues.accountId,
+    ownAccounts: accountsQuery.data,
+    memberAccounts,
+    historicalAccountName: transactionDetailQuery.data?.accountName,
+    balanceLabelFn: (acc) => balanceLabel(acc as any, currencyCode, locale)
+  });
   const clearSubmittedError = (field: keyof TransactionFormErrorMap) => {
     setSubmittedErrors((current) => {
       const next = { ...current };
@@ -479,8 +501,8 @@ export function TransactionFormScreen({ returnRoute, sharedEditMode = false, tra
       <DropdownField
         icon="bank-outline"
         label="Account (Paid From)"
-        subtitle={selectedAccount ? balanceLabel(selectedAccount, currencyCode, locale) : "Choose account"}
-        title={selectedAccount?.name ?? "Choose account"}
+        subtitle={selectedAccountDisplay ? selectedAccountDisplay.subtitle : "Choose account"}
+        title={selectedAccountDisplay?.name ?? "Choose account"}
         error={visibleErrors.accountId}
         onPress={() => setSelectorTarget("account")}
       />
@@ -594,19 +616,67 @@ export function TransactionFormScreen({ returnRoute, sharedEditMode = false, tra
       </BottomSheet>
 
       <BottomSheet visible={selectorTarget === "account"} title="Choose Account" onClose={() => setSelectorTarget(null)}>
-        <OptionList
-          options={(accountsQuery.data ?? []).map((account) => ({
-            id: account.id,
-            icon: "bank-outline",
-            subtitle: balanceLabel(account, currencyCode, locale),
-            title: account.name
-          }))}
-          onSelect={(id) => {
-            setValue("accountId", id, { shouldValidate: true });
-            clearSubmittedError("accountId");
-            setSelectorTarget(null);
-          }}
-        />
+        {groupedMemberAccounts.length > 0 ? (
+          <ScrollView className="max-h-96" showsVerticalScrollIndicator={false}>
+            <View className="gap-4">
+              <View className="gap-2">
+                <Text className="font-sans text-xs font-bold uppercase tracking-wider text-text-muted">My Accounts</Text>
+                <View className="overflow-hidden rounded-lg border border-surface-border bg-surface px-3">
+                  {(accountsQuery.data ?? []).map((account) => (
+                    <DropdownOptionRow
+                      key={account.id}
+                      icon={account.type === "Credit Card" ? "credit-card-outline" : "bank-outline"}
+                      subtitle={balanceLabel(account, currencyCode, locale)}
+                      title={account.name}
+                      onPress={() => {
+                        setValue("accountId", account.id, { shouldValidate: true });
+                        clearSubmittedError("accountId");
+                        setSelectorTarget(null);
+                      }}
+                    />
+                  ))}
+                </View>
+              </View>
+
+              {groupedMemberAccounts.map((group) => (
+                <View key={group.ownerDisplayName} className="gap-2">
+                  <Text className="font-sans text-xs font-bold uppercase tracking-wider text-text-muted">
+                    {group.ownerDisplayName}’s Accounts
+                  </Text>
+                  <View className="overflow-hidden rounded-lg border border-surface-border bg-surface px-3">
+                    {group.accounts.map((acc) => (
+                      <DropdownOptionRow
+                        key={acc.id}
+                        icon={acc.type === "Credit Card" ? "credit-card-outline" : "bank-outline"}
+                        subtitle={`${acc.ownerDisplayName} · ${acc.type}`}
+                        title={`${acc.name} (${acc.ownerDisplayName})`}
+                        onPress={() => {
+                          setValue("accountId", acc.id, { shouldValidate: true });
+                          clearSubmittedError("accountId");
+                          setSelectorTarget(null);
+                        }}
+                      />
+                    ))}
+                  </View>
+                </View>
+              ))}
+            </View>
+          </ScrollView>
+        ) : (
+          <OptionList
+            options={(accountsQuery.data ?? []).map((account) => ({
+              id: account.id,
+              icon: account.type === "Credit Card" ? "credit-card-outline" : "bank-outline",
+              subtitle: balanceLabel(account, currencyCode, locale),
+              title: account.name
+            }))}
+            onSelect={(id) => {
+              setValue("accountId", id, { shouldValidate: true });
+              clearSubmittedError("accountId");
+              setSelectorTarget(null);
+            }}
+          />
+        )}
       </BottomSheet>
       <BottomSheet visible={selectorTarget === "category"} title="Choose Category" onClose={() => setSelectorTarget(null)}>
         <SearchField

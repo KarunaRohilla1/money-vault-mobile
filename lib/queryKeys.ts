@@ -45,6 +45,8 @@ export const queryKeys = {
       ["shared", "dashboard", vaultId ?? "anonymous", sharedVaultId ?? "default"] as const,
     expenses: (vaultId: string | null, sharedVaultId: number | null = null) =>
       ["shared", "expenses", vaultId ?? "anonymous", sharedVaultId ?? "default"] as const,
+    memberAccounts: (sharedVaultId: number | null) =>
+      ["shared", "memberAccounts", sharedVaultId ?? "none"] as const,
     settlementHistory: (
       vaultId: string | null,
       sharedVaultId: number | null = null,
@@ -77,7 +79,6 @@ export const queryKeys = {
   vaults: {
     all: ["vaults"] as const,
     detail: (vaultId: string) => ["vaults", "detail", vaultId] as const,
-    primaryShared: (vaultId: string | null) => ["vaults", "primaryShared", vaultId ?? "anonymous"] as const,
     shared: ["vaults", "shared"] as const,
     sharedDetail: (vaultId: string | number | null) => ["vaults", "shared", "detail", vaultId == null ? "none" : String(vaultId)] as const
   },

@@ -1,4 +1,21 @@
 export type SharedParticipantTupleApi = [number, string];
+
+// Feature: Shared vault member account visibility
+export interface MemberAccountApi {
+  id: number;
+  name: string;
+  ownerDisplayName: string;
+  ownerVaultId: number;
+  type: string;
+}
+
+export interface MemberAccountsApiResponse {
+  accounts: MemberAccountApi[];
+}
+
+export interface SharedVaultSettingsPayloadApi {
+  allowMemberAccountVisibility?: boolean;
+}
 export type SharedCategoryTupleApi = [number, string, string];
 
 export interface SharedExpenseShareApi {

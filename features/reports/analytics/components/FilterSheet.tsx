@@ -14,7 +14,7 @@ interface FilterSheetProps {
 }
 
 const groups: { key: keyof ReportsAnalyticsFilters; label: string; optionsKey: keyof ReportSpendingFilterOptionsApi }[] = [
-  { key: "merchant", label: "Categories", optionsKey: "merchants" },
+  { key: "category", label: "Categories", optionsKey: "categories" },
   { key: "account", label: "Accounts", optionsKey: "accounts" },
   { key: "paymentMode", label: "Payment Modes", optionsKey: "paymentModes" }
 ];

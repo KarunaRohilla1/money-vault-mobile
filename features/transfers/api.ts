@@ -39,6 +39,25 @@ export function useTransfersQuery(token: string | null, vaultId: string | null, 
   });
 }
 
+export function useTransferByGroupIdQuery(
+  token: string | null,
+  vaultId: string | null,
+  transferGroupId: string | null
+) {
+  return useQuery({
+    enabled: Boolean(token && vaultId && transferGroupId),
+    queryFn: async () => {
+      const all = await apiClient.getTransfers(token ?? "", {});
+      const match = all.find((t) => t.transferGroupId === transferGroupId);
+      if (!match) {
+        throw new Error("Transfer not found.");
+      }
+      return match;
+    },
+    queryKey: queryKeys.transfers.detail(vaultId, transferGroupId ?? "")
+  });
+}
+
 export function useCreateTransferMutation(token: string | null, vaultId: string | null) {
   return useMutation({
     mutationFn: async (body: TransferPayloadApi) => apiClient.createTransfer(token ?? "", body),
@@ -50,7 +69,10 @@ export function useUpdateTransferMutation(token: string | null, vaultId: string 
   return useMutation({
     mutationFn: async ({ body, transferGroupId }: { body: TransferPayloadApi; transferGroupId: string }) =>
       apiClient.updateTransfer(token ?? "", transferGroupId, body),
-    onSuccess: async () => invalidateTransferDependents(vaultId)
+    onSuccess: async (_data, variables) => {
+      queryClient.invalidateQueries({ queryKey: queryKeys.transfers.detail(vaultId, variables.transferGroupId) });
+      await invalidateTransferDependents(vaultId);
+    }
   });
 }
 

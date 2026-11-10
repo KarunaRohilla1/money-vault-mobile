@@ -274,7 +274,7 @@ export function TransferHistoryScreen() {
               transfer={transfer}
               currencyCode={currencyCode}
               locale={locale}
-              onEdit={() => router.back()}
+              onEdit={(t) => router.push(`/transfers/${t.transferGroupId}` as never)}
               onDelete={setDeleteCandidate}
             />
           ))}

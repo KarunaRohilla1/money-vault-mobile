@@ -76,15 +76,6 @@ export interface SharedVaultDashboardVisibilityUpdateRequest {
   showOnDashboard: boolean;
 }
 
-export interface PrimarySharedVaultApi {
-  configured: boolean;
-  sharedVault: Pick<SharedVaultSummaryApi, "id" | "name"> | null;
-}
-
-export interface PrimarySharedVaultUpdateRequest {
-  sharedVaultId: number;
-}
-
 export interface SharedVaultMemberApi {
   displayName: string;
   isCurrentUser: boolean;
@@ -93,6 +84,8 @@ export interface SharedVaultMemberApi {
 }
 
 export interface SharedVaultDetailApi extends SharedVaultSummaryApi {
+  /** Feature: allow members to view each other's account lists */
+  allowMemberAccountVisibility?: boolean;
   inviteCode?: string | null;
   members: SharedVaultMemberApi[];
 }

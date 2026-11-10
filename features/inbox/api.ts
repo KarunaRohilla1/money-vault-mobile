@@ -7,7 +7,8 @@ import { apiClient } from "@/services/api/client";
 import type {
   CaptureApproveRequestApi,
   CaptureDraftCreateRequestApi,
-  CaptureParseRequestApi
+  CaptureParseRequestApi,
+  StatementImportRequestApi
 } from "@/services/api/types";
 import { invalidateTransactionDependents } from "@/features/transactions/api";
 
@@ -52,5 +53,13 @@ export function useDeleteCaptureDraftMutation(token: string | null, vaultId: str
   return useMutation({
     mutationFn: async (draftId: number) => apiClient.deleteCaptureDraft(token ?? "", draftId),
     onSuccess: () => invalidateCaptureInbox(vaultId)
+  });
+}
+
+// Feature: statement import
+export function useImportStatementMutation(token: string | null, vaultId: string | null) {
+  return useMutation({
+    mutationFn: async (body: StatementImportRequestApi) => apiClient.importStatement(token ?? "", body)
+    // No automatic invalidation — drafts are created separately via useCreateCaptureDraftMutation
   });
 }

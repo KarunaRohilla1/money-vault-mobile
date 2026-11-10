@@ -323,3 +323,70 @@ export function buildTransactionPayload(
 
   return payload;
 }
+
+// ---------------------------------------------------------------------------
+// Shared vault member account visibility helpers
+// ---------------------------------------------------------------------------
+
+export interface GroupedMemberAccounts {
+  accounts: { id: number; name: string; ownerDisplayName: string; ownerVaultId: number; type: string }[];
+  ownerDisplayName: string;
+}
+
+export function groupMemberAccountsByOwner(
+  memberAccounts: { id: number; name: string; ownerDisplayName: string; ownerVaultId: number; type: string }[],
+  currentVaultId: number | null = null
+): GroupedMemberAccounts[] {
+  const map = new Map<string, { id: number; name: string; ownerDisplayName: string; ownerVaultId: number; type: string }[]>();
+  for (const acc of memberAccounts) {
+    if (currentVaultId !== null && acc.ownerVaultId === currentVaultId) {
+      continue;
+    }
+    const existing = map.get(acc.ownerDisplayName) ?? [];
+    existing.push(acc);
+    map.set(acc.ownerDisplayName, existing);
+  }
+  return Array.from(map.entries()).map(([ownerDisplayName, accounts]) => ({
+    accounts,
+    ownerDisplayName
+  }));
+}
+
+export function resolveSelectedAccountDisplay(params: {
+  accountId: number;
+  ownAccounts?: { id: number; name: string; balance?: number | null | undefined; type: string }[] | undefined;
+  memberAccounts?: { id: number; name: string; ownerDisplayName: string; type: string }[] | undefined;
+  historicalAccountName?: string | null | undefined;
+  balanceLabelFn?: ((acc: { balance?: number | null | undefined; type: string }) => string) | undefined;
+}): { name: string; subtitle: string } | null {
+  const { accountId, ownAccounts = [], memberAccounts = [], historicalAccountName, balanceLabelFn } = params;
+  if (!accountId || accountId <= 0) {
+    return null;
+  }
+
+  const own = ownAccounts.find((a) => a.id === accountId);
+  if (own) {
+    return {
+      name: own.name,
+      subtitle: balanceLabelFn ? balanceLabelFn(own) : own.type
+    };
+  }
+
+  const member = memberAccounts.find((a) => a.id === accountId);
+  if (member) {
+    // CRITICAL: NEVER include balance for member accounts per privacy requirements
+    return {
+      name: `${member.name} (${member.ownerDisplayName})`,
+      subtitle: `${member.ownerDisplayName}'s Account · ${member.type}`
+    };
+  }
+
+  if (historicalAccountName) {
+    return {
+      name: historicalAccountName,
+      subtitle: "Account"
+    };
+  }
+
+  return null;
+}

@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-import type { DraftTransactionApi } from "@/services/api/types";
+import type { DraftTransactionApi, ExtractedTransactionApi } from "@/services/api/types";
 
 export type CaptureReviewMode = "create" | "edit";
 
@@ -14,6 +14,12 @@ interface CaptureDraftState {
   setApproved: (transactionId: number, draft: DraftTransactionApi) => void;
   setDraft: (draft: DraftTransactionApi | null, mode?: CaptureReviewMode) => void;
   setRawText: (rawText: string) => void;
+  // Feature: statement import
+  statementAccountId: number | null;
+  statementAccountName: string | null;
+  statementTransactions: ExtractedTransactionApi[];
+  clearStatementSession: () => void;
+  setStatementTransactions: (transactions: ExtractedTransactionApi[], accountId: number, accountName?: string | null) => void;
 }
 
 export const useCaptureDraftStore = create<CaptureDraftState>((set) => ({
@@ -22,6 +28,9 @@ export const useCaptureDraftStore = create<CaptureDraftState>((set) => ({
   draft: null,
   mode: "create",
   rawText: "",
+  statementAccountId: null,
+  statementAccountName: null,
+  statementTransactions: [],
   clearSession: () =>
     set({
       approvedDraft: null,
@@ -36,5 +45,14 @@ export const useCaptureDraftStore = create<CaptureDraftState>((set) => ({
       approvedTransactionId: transactionId
     }),
   setDraft: (draft, mode = "create") => set({ draft, mode }),
-  setRawText: (rawText) => set({ rawText })
+  setRawText: (rawText) => set({ rawText }),
+  // Feature: statement import
+  clearStatementSession: () =>
+    set({ statementAccountId: null, statementAccountName: null, statementTransactions: [] }),
+  setStatementTransactions: (transactions, accountId, accountName) =>
+    set({
+      statementAccountId: accountId,
+      statementAccountName: accountName ?? null,
+      statementTransactions: transactions
+    })
 }));

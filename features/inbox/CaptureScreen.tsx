@@ -12,7 +12,6 @@ import { inboxRoutes } from "@/features/inbox/routes";
 import { goBackOrReplace } from "@/lib/navigation";
 import { showToast } from "@/lib/toast";
 import { theme } from "@/theme";
-
 export function CaptureScreen() {
   const router = useRouter();
   const capture = useCapture();
@@ -86,17 +85,6 @@ export function CaptureScreen() {
       >
         {INBOX_COPY.capturePaste}
       </SecondaryButton>
-
-      <View className="gap-3 rounded-xl border border-surface-border bg-surface p-4">
-        <Text className="font-sans text-xs font-bold uppercase text-text-muted">Supported</Text>
-        <View className="flex-row flex-wrap gap-2">
-          {INBOX_COPY.supportedTypes.map((item) => (
-            <View key={item} className="rounded-full border border-surface-border bg-background-muted px-3 py-1.5">
-              <Text className="font-sans text-xs font-semibold text-text-muted">{item}</Text>
-            </View>
-          ))}
-        </View>
-      </View>
     </Screen>
   );
 }

@@ -39,6 +39,8 @@ export const INBOX_COPY = {
   duplicateTitle: "Possible Duplicate",
   emptyMessage: "Paste a bank SMS, UPI alert, or receipt to get started.",
   emptyTitle: "Inbox is empty",
+  importStatement: "Import Statement",
+  importStatementSubtitle: "Extract transactions from a PDF statement.",
   needsAttentionAction: "Review",
   needsAttentionSingular: "1 transaction waiting for review.",
   parsingFooter: "Parsing usually takes 2-3 seconds.",

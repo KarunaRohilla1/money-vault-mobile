@@ -10,6 +10,7 @@ import { useAccountsQuery } from "@/features/accounts/api";
 import {
   useCreateTransferMutation,
   useDeleteTransferMutation,
+  useTransferByGroupIdQuery,
   useTransfersQuery,
   useUpdateTransferMutation
 } from "@/features/transfers/api";
@@ -234,7 +235,7 @@ function AmountInput({
     <View className="gap-2">
       <Text className="font-sans text-xs font-bold uppercase text-text-muted">Transfer Amount</Text>
       <View className={error ? "flex-row items-center gap-2 rounded-lg border border-state-danger bg-surface px-4 py-3" : "flex-row items-center gap-2 rounded-lg border border-surface-border bg-surface px-4 py-3"}>
-        <Text className="font-sans text-3xl font-bold leading-10 text-text">₹</Text>
+        <Text className="font-sans text-3xl font-bold leading-10 text-text">{"\u20B9"}</Text>
         <TextInput
           className="h-14 flex-1 font-sans text-3xl font-bold leading-10 text-text"
           inputMode="decimal"
@@ -299,11 +300,12 @@ export function HistoryRow({ currencyCode, locale, onDelete, onEdit, transfer }:
   );
 }
 
-export function TransfersScreen() {
+export function TransfersScreen({ transferGroupId = null }: { transferGroupId?: string | null } = {}) {
   const token = useAuthStore((state) => state.token);
   const vaultId = useAuthStore((state) => state.vault?.id ?? null);
   const currencyCode = useSettingsStore((state) => state.currencyCode);
   const locale = useSettingsStore((state) => state.locale);
+  const detailQuery = useTransferByGroupIdQuery(token, vaultId, transferGroupId);
   const transfersQuery = useTransfersQuery(token, vaultId);
   const accountsQuery = useAccountsQuery(token, vaultId);
   const createMutation = useCreateTransferMutation(token, vaultId);
@@ -318,6 +320,15 @@ export function TransfersScreen() {
   const [amountTouched, setAmountTouched] = useState(false);
   const [deleteCandidate, setDeleteCandidate] = useState<TransferApi | null>(null);
   const [lastConfirmed, setLastConfirmed] = useState<TransferDraft | null>(null);
+
+  useEffect(() => {
+    if (detailQuery.data && draft.transferGroupId !== detailQuery.data.transferGroupId) {
+      setDraft({
+        ...transferFormFromTransfer(detailQuery.data),
+        transferGroupId: detailQuery.data.transferGroupId
+      });
+    }
+  }, [detailQuery.data, draft.transferGroupId]);
   const accounts = accountsQuery.data ?? [];
   const fromAccount = accounts.find((account) => account.id === draft.fromAccountId) ?? null;
   const toAccount = accounts.find((account) => account.id === draft.toAccountId) ?? null;
@@ -411,6 +422,35 @@ export function TransfersScreen() {
     setMode("compose");
   };
 
+  if (transferGroupId && detailQuery.isLoading && !detailQuery.data) {
+    return (
+      <Screen contentClassName="gap-5">
+        <View className="flex-row items-center gap-3">
+          <Pressable accessibilityLabel="Back" accessibilityRole="button" onPress={() => router.back()}>
+            <MaterialCommunityIcons name="chevron-left" size={theme.icons.lg} color={theme.colors.brand.soft} />
+          </Pressable>
+          <Text className="font-sans text-3xl font-bold text-text">Edit Transfer</Text>
+        </View>
+        <LoadingSkeleton variant="card" />
+        <LoadingSkeleton variant="card" />
+      </Screen>
+    );
+  }
+
+  if (transferGroupId && detailQuery.isError && !detailQuery.data) {
+    return (
+      <Screen contentClassName="gap-5">
+        <View className="flex-row items-center gap-3">
+          <Pressable accessibilityLabel="Back" accessibilityRole="button" onPress={() => router.back()}>
+            <MaterialCommunityIcons name="chevron-left" size={theme.icons.lg} color={theme.colors.brand.soft} />
+          </Pressable>
+          <Text className="font-sans text-3xl font-bold text-text">Edit Transfer</Text>
+        </View>
+        <ErrorView message="Transfer could not be loaded." onRetry={() => detailQuery.refetch()} />
+      </Screen>
+    );
+  }
+
   if ((transfersQuery.isLoading || accountsQuery.isLoading) && !transfersQuery.data) {
     return (
       <Screen>
@@ -471,30 +511,54 @@ export function TransfersScreen() {
   }
 
   if (mode === "success" && lastConfirmed) {
+    const isEdit = Boolean(transferGroupId || draft.transferGroupId);
     return (
       <Screen contentClassName="gap-5">
         <View className="items-center gap-4 pt-8">
           <View className="h-32 w-32 items-center justify-center rounded-full bg-state-success">
             <MaterialCommunityIcons name="check" size={64} color={theme.colors.text.DEFAULT} />
           </View>
-          <Text className="font-sans text-2xl font-bold text-text">Transfer Successful!</Text>
+          <Text className="font-sans text-2xl font-bold text-text">
+            {isEdit ? "Transfer Updated!" : "Transfer Successful!"}
+          </Text>
           <Text className="font-sans text-sm text-text-muted">
-            {formatCurrency(Number(lastConfirmed.amount), currencyCode, locale)} has been transferred
+            {formatCurrency(Number(lastConfirmed.amount), currencyCode, locale)} {isEdit ? "transfer has been updated" : "has been transferred"}
           </Text>
         </View>
         <View className="rounded-lg border border-brand-muted bg-surface p-4">
           <Text className="font-sans text-sm font-semibold text-text">Balances are refreshed from the backend.</Text>
           <Text className="mt-1 font-sans text-xs text-text-muted">Money Vault records one Transfer Out and one Transfer In with the same group ID.</Text>
         </View>
-        <PrimaryButton onPress={resetFlow}>Back to Transfers</PrimaryButton>
+        <PrimaryButton
+          onPress={() => {
+            if (transferGroupId) {
+              if (router.canGoBack()) {
+                router.back();
+              } else {
+                router.replace("/transfers" as never);
+              }
+            } else {
+              resetFlow();
+            }
+          }}
+        >
+          {transferGroupId ? "Done" : "Back to Transfers"}
+        </PrimaryButton>
       </Screen>
     );
   }
 
   return (
     <Screen contentClassName="gap-5" onRefresh={() => transfersQuery.refetch()} refreshing={transfersQuery.isRefetching}>
-      <View className="flex-row items-center justify-between">
-        <Text className="font-sans text-3xl font-bold text-text">Transfers</Text>
+      <View className="flex-row items-center gap-3">
+        {transferGroupId ? (
+          <Pressable accessibilityLabel="Back" accessibilityRole="button" onPress={() => router.back()}>
+            <MaterialCommunityIcons name="chevron-left" size={theme.icons.lg} color={theme.colors.brand.soft} />
+          </Pressable>
+        ) : null}
+        <Text className="font-sans text-3xl font-bold text-text">
+          {transferGroupId || draft.transferGroupId ? "Edit Transfer" : "Transfers"}
+        </Text>
       </View>
       {hasCachedRefreshError ? (
         <View className="rounded-lg border border-state-warning bg-surface p-3">
@@ -546,34 +610,36 @@ export function TransfersScreen() {
         </PrimaryButton>
       </View>
 
-      <View className="gap-3">
-        <View className="flex-row items-center justify-between">
-          <Text className="font-sans text-xs font-bold uppercase text-text-muted">Recent Transfers</Text>
-          <Pressable accessibilityLabel="View all transfers" accessibilityRole="button" onPress={() => router.push("/transfers/history")}>
-            <Text className="font-sans text-xs font-semibold text-brand-soft">View All</Text>
-          </Pressable>
-        </View>
-        {transfersQuery.data?.length === 0 ? (
-          <EmptyState
-            icon="bank-transfer"
-            title="No transfers"
-            message="Account transfers will appear here."
-          />
-        ) : (
-          <View className="rounded-lg border border-surface-border bg-surface px-4">
-            {visibleTransfers.map((transfer) => (
-              <HistoryRow
-                key={transfer.transferGroupId}
-                transfer={transfer}
-                currencyCode={currencyCode}
-                locale={locale}
-                onEdit={editTransfer}
-                onDelete={setDeleteCandidate}
-              />
-            ))}
+      {!transferGroupId ? (
+        <View className="gap-3">
+          <View className="flex-row items-center justify-between">
+            <Text className="font-sans text-xs font-bold uppercase text-text-muted">Recent Transfers</Text>
+            <Pressable accessibilityLabel="View all transfers" accessibilityRole="button" onPress={() => router.push("/transfers/history")}>
+              <Text className="font-sans text-xs font-semibold text-brand-soft">View All</Text>
+            </Pressable>
           </View>
-        )}
-      </View>
+          {transfersQuery.data?.length === 0 ? (
+            <EmptyState
+              icon="bank-transfer"
+              title="No transfers"
+              message="Account transfers will appear here."
+            />
+          ) : (
+            <View className="rounded-lg border border-surface-border bg-surface px-4">
+              {visibleTransfers.map((transfer) => (
+                <HistoryRow
+                  key={transfer.transferGroupId}
+                  transfer={transfer}
+                  currencyCode={currencyCode}
+                  locale={locale}
+                  onEdit={editTransfer}
+                  onDelete={setDeleteCandidate}
+                />
+              ))}
+            </View>
+          )}
+        </View>
+      ) : null}
 
       <BottomSheet visible={pickerTarget !== null} title={pickerTarget === "from" ? "From Account" : "To Account"} onClose={() => setPickerTarget(null)}>
         <View className="gap-3">

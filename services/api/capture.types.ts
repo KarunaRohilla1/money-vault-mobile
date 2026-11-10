@@ -40,13 +40,18 @@ export interface CaptureParseResponseApi {
 export interface CaptureDraftCreateRequestApi {
   accountId?: number | null;
   accountName?: string | null;
+  allocationMethod?: string | null;
   amount?: number | null;
+  amountAllocations?: Record<string, number> | null;
+  beneficiaryVaultId?: number | null;
   categoryId?: number | null;
   categoryName?: string | null;
   currency?: string | null;
   date?: string | null;
   merchant?: string | null;
   notes?: string | null;
+  participantVaults?: number[] | null;
+  percentageAllocations?: Record<string, number> | null;
   rawText: string;
   source?: string;
   transactionType?: string | null;
@@ -70,9 +75,50 @@ export interface CaptureApproveRequestApi {
   merchant?: string | null;
   notes?: string | null;
   transactionType?: string | null;
+  beneficiaryVaultId?: number | null;
+  allocationMethod?: string | null;
+  participantVaults?: number[] | null;
+  percentageAllocations?: Record<string, number> | null;
+  amountAllocations?: Record<string, number> | null;
 }
 
 export interface CaptureApproveResponseApi {
   draftTransaction: DraftTransactionApi;
   transactionId: number;
+}
+
+// Feature: statement import
+export interface StatementImportRequestApi {
+  accountId: number;
+  endDate: string;
+  /** Base64-encoded file content (PDF or image). Mutually exclusive with rawText. */
+  fileBase64?: string | undefined;
+  fileName?: string | undefined;
+  mimeType?: string | undefined;
+  /** Optional password for password-protected PDF statements. */
+  password?: string | undefined;
+  /** Plain text extracted from the statement. Mutually exclusive with fileBase64. */
+  rawText?: string | undefined;
+  startDate: string;
+}
+
+export interface ExtractedTransactionApi {
+  accountId?: number | null | undefined;
+  accountName?: string | null | undefined;
+  amount: number;
+  date: string;
+  description: string;
+  direction: "debit" | "credit";
+  /** True when a matching draft already exists in the inbox (same date + amount). */
+  isDuplicate?: boolean;
+  notes?: string | null;
+  /** The raw source line from the statement for reference. */
+  rawLine: string;
+}
+
+export interface StatementImportResponseApi {
+  accountId?: number | null | undefined;
+  accountName?: string | null | undefined;
+  extractedCount: number;
+  transactions: ExtractedTransactionApi[];
 }

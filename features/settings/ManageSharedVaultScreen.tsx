@@ -14,7 +14,8 @@ import {
   sharedVaultDashboardVisibilityMutationKey,
   sharedVaultSafeToSpendInclusionMutationKey,
   useSharedVaultDashboardVisibilityMutation,
-  useSharedVaultSafeToSpendInclusionMutation
+  useSharedVaultSafeToSpendInclusionMutation,
+  useUpdateSharedVaultSettingsMutation
 } from "@/features/settings/api";
 import { isSharedVault } from "@/features/settings/moreModel";
 import {
@@ -156,6 +157,7 @@ export function ManageSharedVaultScreen() {
 
   const detail = detailQuery.data;
   const isOwner = canManageSharedVaultAsOwner(detail?.role ?? "member");
+  const updateSharedSettingsMutation = useUpdateSharedVaultSettingsMutation(token, sharedVaultId);
 
   const switchMutation = useMutation({
     mutationFn: async (targetVaultId: number | string) => {
@@ -405,6 +407,31 @@ export function ManageSharedVaultScreen() {
                     {
                       onError: () => showToast("Dashboard visibility could not be updated. Try again."),
                       onSuccess: () => showToast(value ? "Shown on dashboard." : "Hidden from dashboard.")
+                    }
+                  );
+                }}
+              />
+            </View>
+            <View className="border-t border-surface-border">
+              <PreferenceSwitchRow
+                checked={Boolean(detail.allowMemberAccountVisibility)}
+                description="Allow members to view and select each other’s account names in this shared vault."
+                disabled={updateSharedSettingsMutation.isPending}
+                label="Allow members to view each other's account lists"
+                onValueChange={(value) => {
+                  if (updateSharedSettingsMutation.isPending) {
+                    return;
+                  }
+                  updateSharedSettingsMutation.mutate(
+                    { allowMemberAccountVisibility: value },
+                    {
+                      onError: () => showToast("Account visibility setting could not be updated. Try again."),
+                      onSuccess: () =>
+                        showToast(
+                          value
+                            ? "Member account visibility enabled."
+                            : "Member account visibility disabled."
+                        )
                     }
                   );
                 }}

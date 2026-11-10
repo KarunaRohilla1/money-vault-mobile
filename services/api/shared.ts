@@ -9,6 +9,8 @@ import type {
   SharedSettlementsApiResponse,
   SuccessApiResponse
 } from "@/services/api/types";
+import type { SharedVaultDetailApi } from "@/services/api/auth.types";
+import type { MemberAccountsApiResponse, SharedVaultSettingsPayloadApi } from "@/services/api/shared.types";
 
 export function getSharedDashboard(token: string, sharedVaultId?: number) {
   return request<SharedDashboardApiResponse>({
@@ -83,6 +85,23 @@ export function skipSharedBill(token: string, instanceId: number) {
   return request<SuccessApiResponse>({
     method: "POST",
     path: `/api/shared/bills/instances/${instanceId}/skip`,
+    token
+  });
+}
+
+// Feature: shared vault member account visibility
+export function getSharedVaultMemberAccounts(token: string, sharedVaultId: number) {
+  return request<MemberAccountsApiResponse>({
+    path: `/api/shared/vaults/${sharedVaultId}/member-accounts`,
+    token
+  });
+}
+
+export function updateSharedVaultSettings(token: string, sharedVaultId: number, body: SharedVaultSettingsPayloadApi) {
+  return request<SharedVaultDetailApi, SharedVaultSettingsPayloadApi>({
+    body,
+    method: "PATCH",
+    path: `/api/shared/vaults/${sharedVaultId}/settings`,
     token
   });
 }

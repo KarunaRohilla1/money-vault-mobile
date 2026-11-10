@@ -4,7 +4,8 @@ import type { DashboardViewModel } from "@/features/dashboard/types";
 import { queryClient } from "@/lib/queryClient";
 import { queryKeys } from "@/lib/queryKeys";
 import { apiClient } from "@/services/api/client";
-import type { SharedVaultSummaryApi } from "@/services/api/types";
+import type { SharedVaultDetailApi, SharedVaultSummaryApi } from "@/services/api/types";
+import type { SharedVaultSettingsPayloadApi } from "@/services/api/shared.types";
 
 export const sharedVaultSafeToSpendInclusionMutationKey = [...queryKeys.vaults.shared, "safeToSpendInclusion"] as const;
 
@@ -146,7 +147,7 @@ export function confirmSharedVaultDashboardVisibility(
     applyDashboardSharedVaultVisibility(current, Number(data.id), data.showOnDashboard !== false)
   );
   queryClient.invalidateQueries({ queryKey: queryKeys.vaults.shared });
-  invalidatePrimarySharedVaultDependents(vaultId, variables.sharedVaultId);
+  invalidateSharedVaultDependents(vaultId, variables.sharedVaultId);
 }
 
 export function confirmSharedVaultSafeToSpendInclusion(
@@ -158,7 +159,7 @@ export function confirmSharedVaultSafeToSpendInclusion(
     applySharedVaultSafeToSpendInclusion(current, Number(data.id), data.includeInSafeToSpend !== false)
   );
   queryClient.invalidateQueries({ queryKey: queryKeys.vaults.shared });
-  invalidatePrimarySharedVaultDependents(vaultId, variables.sharedVaultId);
+  invalidateSharedVaultDependents(vaultId, variables.sharedVaultId);
 }
 
 export function useSettingsQuery(token: string | null, vaultId: string | null) {
@@ -169,8 +170,7 @@ export function useSettingsQuery(token: string | null, vaultId: string | null) {
   });
 }
 
-export function invalidatePrimarySharedVaultDependents(vaultId: string | null, sharedVaultId?: number | null) {
-  queryClient.invalidateQueries({ queryKey: queryKeys.vaults.primaryShared(vaultId) });
+export function invalidateSharedVaultDependents(vaultId: string | null, sharedVaultId?: number | null) {
   queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.root, refetchType: "all" });
   queryClient.invalidateQueries({ queryKey: queryKeys.dashboard.current(vaultId), refetchType: "all" });
   queryClient.invalidateQueries({ queryKey: queryKeys.shared.root, refetchType: "all" });
@@ -180,31 +180,13 @@ export function invalidatePrimarySharedVaultDependents(vaultId: string | null, s
   }
 }
 
-export function usePrimarySharedVaultQuery(token: string | null, vaultId: string | null) {
-  return useQuery({
-    enabled: Boolean(token && vaultId),
-    queryFn: async () => apiClient.getPrimarySharedVault(token ?? ""),
-    queryKey: queryKeys.vaults.primaryShared(vaultId)
-  });
-}
-
-export function useSetPrimarySharedVaultMutation(token: string | null, vaultId: string | null) {
-  return useMutation({
-    mutationFn: async (sharedVaultId: number) => apiClient.setPrimarySharedVault(token ?? "", { sharedVaultId }),
-    onSuccess: (data, sharedVaultId) => {
-      queryClient.setQueryData(queryKeys.vaults.primaryShared(vaultId), data);
-      invalidatePrimarySharedVaultDependents(vaultId, sharedVaultId);
-    }
-  });
-}
-
 export function useShowSharedBalancesMutation(token: string | null, vaultId: string | null) {
   return useMutation({
     mutationFn: async (showSharedBalancesOnDashboard: boolean) =>
       apiClient.updateSettings(token ?? "", { showSharedBalancesOnDashboard }),
     onSuccess: (data) => {
       queryClient.setQueryData(queryKeys.settings.effective(vaultId), data);
-      invalidatePrimarySharedVaultDependents(vaultId);
+      invalidateSharedVaultDependents(vaultId);
     }
   });
 }
@@ -247,12 +229,31 @@ export function useSharedVaultSafeToSpendInclusionMutation(token: string | null,
   });
 }
 
-export function useClearPrimarySharedVaultMutation(token: string | null, vaultId: string | null) {
+// Feature: shared vault member account visibility
+export function useSharedVaultMemberAccountsQuery(
+  token: string | null,
+  sharedVaultId: number | null,
+  enabled = false
+) {
+  return useQuery({
+    enabled: Boolean(token && sharedVaultId && enabled),
+    queryFn: async () => apiClient.getSharedVaultMemberAccounts(token ?? "", sharedVaultId!),
+    queryKey: queryKeys.shared.memberAccounts(sharedVaultId),
+    staleTime: 60_000
+  });
+}
+
+export function useUpdateSharedVaultSettingsMutation(token: string | null, sharedVaultId: number) {
   return useMutation({
-    mutationFn: async () => apiClient.clearPrimarySharedVault(token ?? ""),
+    mutationFn: async (body: SharedVaultSettingsPayloadApi) =>
+      apiClient.updateSharedVaultSettings(token ?? "", sharedVaultId, body),
     onSuccess: (data) => {
-      queryClient.setQueryData(queryKeys.vaults.primaryShared(vaultId), data);
-      invalidatePrimarySharedVaultDependents(vaultId);
+      // Update the detail cache so the toggle reflects immediately
+      queryClient.setQueryData(queryKeys.vaults.sharedDetail(sharedVaultId), (prev: SharedVaultDetailApi | undefined) =>
+        prev ? { ...prev, ...data } : data
+      );
+      // Invalidate member accounts cache to force re-fetch on next open
+      queryClient.invalidateQueries({ queryKey: queryKeys.shared.memberAccounts(sharedVaultId) });
     }
   });
 }

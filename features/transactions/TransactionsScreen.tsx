@@ -373,7 +373,13 @@ function TransactionsScreenContent({ vaultId }: { vaultId: string | null }) {
               item={item}
               currencyCode={currencyCode}
               locale={locale}
-              onPress={() => router.push(`/transaction/${item.transactionId ?? item.id}` as never)}
+              onPress={() => {
+                if (item.type === "transfer") {
+                  router.push(`/transfers/${item.transferGroupId}` as never);
+                } else {
+                  router.push(`/transaction/${item.id}` as never);
+                }
+              }}
             />
           </View>
         )}

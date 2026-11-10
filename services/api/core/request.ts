@@ -202,7 +202,11 @@ export async function request<TResponse, TBody extends object | undefined = unde
 
     if (!response.ok) {
       const errorBody = readErrorBody(parsedBody);
-      console.error(`[API Error] ${method} ${finalUrl} -> ${response.status}`, errorBody);
+      if (response.status >= 500) {
+        console.error(`[API Error] ${method} ${finalUrl} -> ${response.status}`, errorBody);
+      } else {
+        console.log(`[API Error] ${method} ${finalUrl} -> ${response.status}`, errorBody);
+      }
 
       if (response.status === 401 && token && clearSessionOnUnauthorized) {
         await handleConfirmedUnauthorized();

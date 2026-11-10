@@ -7,6 +7,8 @@ import type {
   CaptureInboxResponseApi,
   CaptureParseRequestApi,
   CaptureParseResponseApi,
+  StatementImportRequestApi,
+  StatementImportResponseApi,
   SuccessApiResponse
 } from "@/services/api/types";
 
@@ -48,6 +50,16 @@ export function deleteCaptureDraft(token: string, draftId: number) {
   return request<SuccessApiResponse>({
     method: "DELETE",
     path: `/api/capture/drafts/${draftId}`,
+    token
+  });
+}
+
+// Feature: statement import
+export function importStatement(token: string, body: StatementImportRequestApi) {
+  return request<StatementImportResponseApi, StatementImportRequestApi>({
+    body,
+    method: "POST",
+    path: "/api/capture/import-statement",
     token
   });
 }

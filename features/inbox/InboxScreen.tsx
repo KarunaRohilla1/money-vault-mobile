@@ -7,6 +7,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { ErrorView, LoadingSkeleton, PrimaryButton, SecondaryButton } from "@/components/ui";
 import { CaptureCard } from "@/features/inbox/components/CaptureCard";
 import { EmptyInbox } from "@/features/inbox/components/EmptyInbox";
+import { StatementImportCard } from "@/features/inbox/components/StatementImportCard";
 import { SwipeableDraftCard } from "@/features/inbox/components/SwipeableDraftCard";
 import { useCaptureDraftStore } from "@/features/inbox/captureDraftStore";
 import { useCapture } from "@/features/inbox/hooks/useCapture";
@@ -235,7 +236,10 @@ export function InboxScreen() {
           <Text className="font-sans text-sm text-text-muted">{INBOX_COPY.screenSubtitle}</Text>
         </View>
 
-        <CaptureCard onPress={() => router.push(inboxRoutes.capture)} />
+        <View className="gap-3">
+          <CaptureCard onPress={() => router.push(inboxRoutes.capture)} />
+          <StatementImportCard onPress={() => router.push(inboxRoutes.statementImport)} />
+        </View>
 
         {allDrafts.length === 0 ? (
           <EmptyInbox />

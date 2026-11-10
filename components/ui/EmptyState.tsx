@@ -7,7 +7,7 @@ import { theme } from "@/theme";
 
 interface EmptyStateProps {
   title: string;
-  message: string;
+  message?: string;
   icon?: IconName;
   action?: ReactNode;
 }
@@ -20,7 +20,7 @@ export function EmptyState({ title, message, icon = "star-outline", action }: Em
       </View>
       <View className="items-center gap-1">
         <Text className="text-center font-sans text-lg font-semibold text-text">{title}</Text>
-        <Text className="text-center font-sans text-sm text-text-muted">{message}</Text>
+        {message ? <Text className="text-center font-sans text-sm text-text-muted">{message}</Text> : null}
       </View>
       {action}
     </View>
