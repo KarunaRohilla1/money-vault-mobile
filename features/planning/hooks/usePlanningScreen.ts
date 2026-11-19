@@ -86,6 +86,7 @@ export function usePlanningScreen() {
   const [actualAmount, setActualAmount] = useState("");
   const [actualPaymentDate, setActualPaymentDate] = useState(todayLocalIso());
   const [actualNotes, setActualNotes] = useState("");
+  const [actualPaymentAccountId, setActualPaymentAccountId] = useState<number | null>(null);
   const [actualError, setActualError] = useState<string | null>(null);
   const [closeVisible, setCloseVisible] = useState(false);
   const [closeItems, setCloseItems] = useState<CloseReviewItem[]>([]);
@@ -209,10 +210,15 @@ export function usePlanningScreen() {
 
   function completeActivity(activity: PlanningActivityViewModel) {
     setSelectedActivity(activity);
-    setActivityDraftStatus(draftStatusForActivity(activity));
-    setActualAmount(String(activity.actualAmount));
+    const draftStatus = draftStatusForActivity(activity);
+    setActivityDraftStatus(draftStatus);
+    const initialAmount = activity.actualAmount && activity.actualAmount > 0
+      ? String(activity.actualAmount)
+      : String(activity.expectedAmount);
+    setActualAmount(initialAmount);
     setActualPaymentDate(activity.paidDate || todayLocalIso());
     setActualNotes(activity.notes ?? "");
+    setActualPaymentAccountId(activity.accountId ?? (accountsQuery.data?.[0]?.id ?? null));
     setActualError(null);
     setItemActionsVisible(true);
   }
@@ -224,7 +230,10 @@ export function usePlanningScreen() {
 
     if (activityDraftStatus !== "COMPLETE") {
       const status = activityDraftStatus === "CANCELLED" ? "CANCELLED" : "PENDING";
-      const payload = statusPayloadForActivity(selectedActivity, planning.cycle, status, status === "CANCELLED" ? 0 : null, null);
+      const payload = {
+        ...statusPayloadForActivity(selectedActivity, planning.cycle, status, status === "CANCELLED" ? 0 : null, null),
+        notes: actualNotes.trim()
+      };
 
       if (selectedActivity.kind === "income") {
         setIncomeStatus.mutate({ body: payload, templateId: selectedActivity.id }, { onSuccess: closeActivityActions });
@@ -241,8 +250,25 @@ export function usePlanningScreen() {
       return;
     }
 
+    if (!actualPaymentDate || !actualPaymentDate.trim()) {
+      setActualError("Payment date is required.");
+      return;
+    }
+
+    if (!actualPaymentAccountId) {
+      setActualError("Please choose an account.");
+      return;
+    }
+
     const payload = {
-      ...statusPayloadForActivity(selectedActivity, planning.cycle, selectedActivity.completeStatus, amount, actualPaymentDate),
+      ...statusPayloadForActivity(
+        selectedActivity,
+        planning.cycle,
+        selectedActivity.completeStatus,
+        amount,
+        actualPaymentDate,
+        actualPaymentAccountId
+      ),
       notes: actualNotes.trim()
     };
 
@@ -270,12 +296,33 @@ export function usePlanningScreen() {
 
   function openActivityActions(activity: PlanningActivityViewModel) {
     setSelectedActivity(activity);
-    setActivityDraftStatus(draftStatusForActivity(activity));
-    setActualAmount(String(activity.actualAmount));
+    const draftStatus = draftStatusForActivity(activity);
+    setActivityDraftStatus(draftStatus);
+    const initialAmount = activity.actualAmount && activity.actualAmount > 0
+      ? String(activity.actualAmount)
+      : String(activity.expectedAmount);
+    setActualAmount(initialAmount);
     setActualPaymentDate(activity.paidDate || todayLocalIso());
     setActualNotes(activity.notes ?? "");
+    setActualPaymentAccountId(activity.accountId ?? (accountsQuery.data?.[0]?.id ?? null));
     setActualError(null);
     setItemActionsVisible(true);
+  }
+
+  function handleDraftStatusChange(status: ActivityDraftStatus) {
+    setActivityDraftStatus(status);
+    setActualError(null);
+    if (status === "COMPLETE" && selectedActivity) {
+      if (!actualAmount || Number(actualAmount) <= 0) {
+        setActualAmount(String(selectedActivity.expectedAmount));
+      }
+      if (!actualPaymentAccountId) {
+        setActualPaymentAccountId(selectedActivity.accountId ?? (accountsQuery.data?.[0]?.id ?? null));
+      }
+      if (!actualPaymentDate) {
+        setActualPaymentDate(todayLocalIso());
+      }
+    }
   }
 
   function closeActivityActions() {
@@ -283,6 +330,7 @@ export function usePlanningScreen() {
     setItemActionsVisible(false);
     setActivityDraftStatus("PENDING");
     setActualPaymentDate(todayLocalIso());
+    setActualPaymentAccountId(null);
     setActualError(null);
   }
 
@@ -334,6 +382,7 @@ export function usePlanningScreen() {
     actualAmount,
     actualError,
     actualNotes,
+    actualPaymentAccountId,
     actualPaymentDate,
     activityDraftStatus,
     accountsQuery,
@@ -384,8 +433,9 @@ export function usePlanningScreen() {
     setActivityStatus,
     setActualAmount,
     setActualNotes,
+    setActualPaymentAccountId,
     setActualPaymentDate,
-    setActivityDraftStatus,
+    setActivityDraftStatus: handleDraftStatusChange,
     setCloseItems,
     setCloseVisible,
     setCyclePickerYear,

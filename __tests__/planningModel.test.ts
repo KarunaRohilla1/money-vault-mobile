@@ -256,6 +256,15 @@ describe("planning model", () => {
       status: "RECEIVED",
       year: 2026
     });
+
+    expect(statusPayloadForActivity(activity, planning.cycle, activity.completeStatus, activity.actualAmount, "2026-07-15", 3)).toEqual({
+      actualAmount: 3000,
+      month: 7,
+      paidDate: "2026-07-15",
+      paymentAccountId: 3,
+      status: "RECEIVED",
+      year: 2026
+    });
   });
 
   it("preserves paidDate when building planning activities", () => {

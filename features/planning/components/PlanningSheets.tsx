@@ -29,10 +29,12 @@ export function PlanningSheets({ state }: PlanningSheetsProps) {
       />
 
       <PlanningItemSheet
+        accounts={state.accounts}
         activity={state.selectedActivity}
         actualAmount={state.actualAmount}
         actualError={state.actualError}
         actualNotes={state.actualNotes}
+        actualPaymentAccountId={state.actualPaymentAccountId}
         actualPaymentDate={state.actualPaymentDate}
         currencyCode={state.currencyCode}
         cycle={planning.cycle}
@@ -41,6 +43,7 @@ export function PlanningSheets({ state }: PlanningSheetsProps) {
         selectedStatus={state.activityDraftStatus}
         onActualAmountChange={state.setActualAmount}
         onActualNotesChange={state.setActualNotes}
+        onActualPaymentAccountIdChange={state.setActualPaymentAccountId}
         onActualPaymentDateChange={state.setActualPaymentDate}
         onClose={state.closeActivityActions}
         onSaveActual={state.saveActivityActual}

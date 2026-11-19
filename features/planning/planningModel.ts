@@ -268,12 +268,14 @@ export function statusPayloadForActivity(
   cycle: PlanningApiResponse["cycle"],
   status: string,
   amount: number | null,
-  paidDate?: string | null
+  paidDate?: string | null,
+  paymentAccountId?: number | null
 ): PlanningStatusPayloadApi {
   return {
     actualAmount: amount,
     month: cycle.startMonth,
     paidDate: paidDate !== undefined ? (paidDate ?? undefined) : undefined,
+    paymentAccountId: paymentAccountId ?? undefined,
     status,
     year: cycle.startYear
   };

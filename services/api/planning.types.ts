@@ -133,6 +133,7 @@ export interface PlanningStatusPayloadApi {
   month: number;
   notes?: string | undefined;
   paidDate?: string | null | undefined;
+  paymentAccountId?: number | null | undefined;
   status: string;
   year: number;
 }
