@@ -44,7 +44,7 @@ function PieChart({ currencyCode, items, locale, onSelect, selected, total }: { 
         <View className="min-w-0 flex-1 gap-2">
           <Text className="font-sans text-xs text-text-muted">Total</Text>
           <Text className="font-sans text-xl font-bold text-text tabular-nums" numberOfLines={1} adjustsFontSizeToFit>{formatReportValue(total, "money", currencyCode, locale)}</Text>
-          {selected ? <Text className="font-sans text-xs text-brand-soft" numberOfLines={2}>{selected.label} Â· {selected.percent}%</Text> : null}
+          {selected ? <Text className="font-sans text-xs text-brand-soft" numberOfLines={2}>{selected.label} · {selected.percent}%</Text> : null}
         </View>
       </View>
       <View className="gap-2">
