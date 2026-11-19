@@ -160,7 +160,6 @@ export function TransactionFormScreen({ returnRoute, sharedEditMode = false, tra
   const allocationPercentageSignature = Object.keys(formValues.allocationPercentages).sort().join("|");
   const previewItems = splitPreview(parsedAmount, selectedSplitType, participants, formValues);
   const visibleErrors = { ...submittedErrors };
-  const selectedAccount = (accountsQuery.data ?? []).find((account) => account.id === formValues.accountId) ?? null;
   const selectedCategory = categoryOptions.find((category) => category.id === formValues.categoryId) ?? null;
   const normalizedCategorySearch = categorySearch.trim().toLocaleLowerCase();
   const visibleCategoryOptions = normalizedCategorySearch
@@ -180,7 +179,7 @@ export function TransactionFormScreen({ returnRoute, sharedEditMode = false, tra
     activeSharedVaultId,
     Boolean(activeSharedVaultId)
   );
-  const memberAccounts = memberAccountsQuery.data?.accounts ?? [];
+  const memberAccounts = useMemo(() => memberAccountsQuery.data?.accounts ?? [], [memberAccountsQuery.data?.accounts]);
   const groupedMemberAccounts = useMemo(
     () => groupMemberAccountsByOwner(memberAccounts, authenticatedVault ? Number(authenticatedVault.id) : null),
     [memberAccounts, authenticatedVault]

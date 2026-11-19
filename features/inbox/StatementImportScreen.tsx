@@ -6,7 +6,7 @@ import { ActivityIndicator, Pressable, Text, TextInput, View } from "react-nativ
 
 import { Screen } from "@/components/layout/Screen";
 
-import { BottomSheet, CalendarDatePicker, ErrorView, PrimaryButton, SecondaryButton } from "@/components/ui";
+import { BottomSheet, CalendarDatePicker, PrimaryButton, SecondaryButton } from "@/components/ui";
 import { useAccountsQuery } from "@/features/accounts/api";
 import { useImportStatementMutation } from "@/features/inbox/api";
 import { useCaptureDraftStore } from "@/features/inbox/captureDraftStore";
@@ -19,7 +19,6 @@ import {
 import { inboxRoutes } from "@/features/inbox/routes";
 import { formatIsoDateOnly, todayLocalIso } from "@/lib/date";
 import { goBackOrReplace } from "@/lib/navigation";
-import { showToast } from "@/lib/toast";
 import { ApiClientError } from "@/services/api/client";
 import { useAuthStore } from "@/stores/authStore";
 import { useSettingsStore } from "@/stores/settingsStore";
@@ -59,6 +58,10 @@ async function uriToBase64(uri: string): Promise<string> {
   });
 }
 
+function getInitialThirtyDaysAgo(): string {
+  return new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
 export function StatementImportScreen() {
   const router = useRouter();
   const token = useAuthStore((state) => state.token);
@@ -68,16 +71,13 @@ export function StatementImportScreen() {
   const importMutation = useImportStatementMutation(token, vaultId);
   const setStatementTransactions = useCaptureDraftStore((state) => state.setStatementTransactions);
 
-  const today = todayLocalIso();
-  const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-
   const [selectedAccountId, setSelectedAccountId] = useState<number | null>(null);
   const [accountSheetVisible, setAccountSheetVisible] = useState(false);
 
-  const [startDate, setStartDate] = useState(thirtyDaysAgo);
-  const [endDate, setEndDate] = useState(today);
+  const [startDate, setStartDate] = useState(getInitialThirtyDaysAgo);
+  const [endDate, setEndDate] = useState(todayLocalIso);
   const [datePickerTarget, setDatePickerTarget] = useState<"start" | "end" | null>(null);
-  const [tempDate, setTempDate] = useState(today);
+  const [tempDate, setTempDate] = useState(todayLocalIso);
 
   const [file, setFile] = useState<SelectedFile | null>(null);
   const [password, setPassword] = useState("");

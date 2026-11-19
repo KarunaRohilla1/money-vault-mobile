@@ -67,7 +67,6 @@ export function InboxScreen() {
     [inbox.failed, inbox.needsReview, inbox.ready]
   );
 
-  const selectedReadyIds = selectedIds.filter((id) => inbox.ready.some((draft) => draft.id === id));
   const showFooter = selectionMode || inbox.ready.length > 0;
 
   function toggleSelected(draftId: number) {

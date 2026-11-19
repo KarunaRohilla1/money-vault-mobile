@@ -1,4 +1,4 @@
-﻿import { Text, View } from "react-native";
+import { Text, View } from "react-native";
 import Svg, { Path } from "react-native-svg";
 
 import { formatReportValue } from "@/features/reports/reportModel";

@@ -1,7 +1,7 @@
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useMemo, useState } from "react";
-import { Alert, Modal, Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { Modal, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 
 import { Screen } from "@/components/layout/Screen";
 import { BottomSheet, CalendarDatePicker, PrimaryButton, SecondaryButton } from "@/components/ui";
@@ -65,7 +65,7 @@ export function StatementReviewScreen() {
   const storedAccountName = useCaptureDraftStore((state) => state.statementAccountName);
   const clearStatementSession = useCaptureDraftStore((state) => state.clearStatementSession);
 
-  const accounts = accountsQuery.data ?? [];
+  const accounts = useMemo(() => accountsQuery.data ?? [], [accountsQuery.data]);
   const selectedAccount = useMemo(
     () => accounts.find((a) => a.id === accountId),
     [accounts, accountId]

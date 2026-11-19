@@ -321,14 +321,15 @@ export function TransfersScreen({ transferGroupId = null }: { transferGroupId?: 
   const [deleteCandidate, setDeleteCandidate] = useState<TransferApi | null>(null);
   const [lastConfirmed, setLastConfirmed] = useState<TransferDraft | null>(null);
 
-  useEffect(() => {
-    if (detailQuery.data && draft.transferGroupId !== detailQuery.data.transferGroupId) {
-      setDraft({
-        ...transferFormFromTransfer(detailQuery.data),
-        transferGroupId: detailQuery.data.transferGroupId
-      });
-    }
-  }, [detailQuery.data, draft.transferGroupId]);
+  const [syncedGroupId, setSyncedGroupId] = useState<string | null>(null);
+
+  if (detailQuery.data && detailQuery.data.transferGroupId !== syncedGroupId) {
+    setSyncedGroupId(detailQuery.data.transferGroupId);
+    setDraft({
+      ...transferFormFromTransfer(detailQuery.data),
+      transferGroupId: detailQuery.data.transferGroupId
+    });
+  }
   const accounts = accountsQuery.data ?? [];
   const fromAccount = accounts.find((account) => account.id === draft.fromAccountId) ?? null;
   const toAccount = accounts.find((account) => account.id === draft.toAccountId) ?? null;

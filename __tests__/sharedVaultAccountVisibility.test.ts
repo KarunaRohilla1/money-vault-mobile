@@ -2,8 +2,7 @@ import {
   canToggleAccountVisibility,
   groupAccountsWithMemberAccounts,
   memberAccountDropdownSubtitle,
-  memberAccountToOption,
-  ownAccountToOption
+  memberAccountToOption
 } from "@/features/inbox/statementImportModel";
 import {
   groupMemberAccountsByOwner,

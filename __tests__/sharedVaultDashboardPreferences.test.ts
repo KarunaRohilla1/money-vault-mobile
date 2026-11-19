@@ -1,3 +1,25 @@
+import {
+  sharedVaultBalanceCardCanSettle,
+  sharedVaultBalanceCardRoute,
+  sharedVaultBalanceCarouselState,
+  visibleSharedVaultBalanceCards
+} from "@/features/dashboard/sharedVaultBalanceCarousel";
+import type { DashboardViewModel } from "@/features/dashboard/types";
+import {
+  beginSharedVaultDashboardVisibility,
+  beginSharedVaultSafeToSpendInclusion,
+  confirmSharedVaultDashboardVisibility,
+  confirmSharedVaultSafeToSpendInclusion,
+  invalidateSharedVaultDependents,
+  isSharedVaultDashboardTogglePending,
+  isSharedVaultSafeToSpendTogglePending,
+  rollbackSharedVaultDashboardVisibility,
+  rollbackSharedVaultSafeToSpendInclusion
+} from "@/features/settings/api";
+import { queryClient } from "@/lib/queryClient";
+import { queryKeys } from "@/lib/queryKeys";
+import type { SharedVaultBalanceCardApi, SharedVaultSummaryApi } from "@/services/api/types";
+
 function applySafeToSpendRules(input: {
   availableCash: number;
   creditCardDue: number;
@@ -11,28 +33,6 @@ function applySafeToSpendRules(input: {
     0
   );
 }
-
-import {
-  sharedVaultBalanceCardCanSettle,
-  sharedVaultBalanceCardRoute,
-  sharedVaultBalanceCarouselState,
-  visibleSharedVaultBalanceCards
-} from "@/features/dashboard/sharedVaultBalanceCarousel";
-import {
-  beginSharedVaultDashboardVisibility,
-  beginSharedVaultSafeToSpendInclusion,
-  confirmSharedVaultDashboardVisibility,
-  confirmSharedVaultSafeToSpendInclusion,
-  invalidateSharedVaultDependents,
-  isSharedVaultDashboardTogglePending,
-  isSharedVaultSafeToSpendTogglePending,
-  rollbackSharedVaultDashboardVisibility,
-  rollbackSharedVaultSafeToSpendInclusion
-} from "@/features/settings/api";
-import type { DashboardViewModel } from "@/features/dashboard/types";
-import { queryClient } from "@/lib/queryClient";
-import { queryKeys } from "@/lib/queryKeys";
-import type { SharedVaultBalanceCardApi, SharedVaultSummaryApi } from "@/services/api/types";
 
 const cash = {
   availableCash: 10000,

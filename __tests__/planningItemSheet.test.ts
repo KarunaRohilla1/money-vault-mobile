@@ -1,18 +1,12 @@
 import { PlanningItemSheet } from "@/features/planning/components/PlanningItemSheet";
 import { statusPayloadForActivity, type PlanningActivityViewModel } from "@/features/planning/planningModel";
-import type { AccountApi, PlanningApiResponse } from "@/services/api/types";
+import type { PlanningApiResponse } from "@/services/api/types";
 
 jest.mock("@expo/vector-icons", () => ({ MaterialCommunityIcons: "MaterialCommunityIcons" }));
 jest.mock("react-native-safe-area-context", () => ({
   SafeAreaView: "SafeAreaView",
   useSafeAreaInsets: () => ({ bottom: 24, top: 24 })
 }));
-
-const mockAccounts: AccountApi[] = [
-  { balance: 50000, id: 1, isPrimary: true, name: "Checking (HDFC)", openingBalance: 10000, type: "Bank" },
-  { balance: 25000, id: 2, isPrimary: false, name: "Savings (SBI)", openingBalance: 5000, type: "Savings" },
-  { balance: 10000, id: 3, isPrimary: false, name: "Credit Card (ICICI)", openingBalance: 0, type: "CreditCard" }
-];
 
 const mockCycle: PlanningApiResponse["cycle"] = {
   endDate: "2026-11-30",

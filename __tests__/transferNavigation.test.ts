@@ -6,6 +6,13 @@
  * 4. TransferApi shape requirements for TransferDetailScreen.
  */
 
+import { invalidateTransferDependents } from "@/features/transfers/api";
+import {
+  toTransferPayload,
+  transferFormError,
+  transferFormFromTransfer,
+  type TransferFormValues
+} from "@/features/transfers/transferModel";
 import { queryClient } from "@/lib/queryClient";
 import { queryKeys } from "@/lib/queryKeys";
 import type { TransactionHistoryItemApi, TransferApi } from "@/services/api/types";
@@ -237,15 +244,6 @@ describe("TransferApi fields required by TransferDetailScreen", () => {
 // ---------------------------------------------------------------------------
 // Edit transfer flow — navigation, prefilling, validation, and cache invalidation
 // ---------------------------------------------------------------------------
-
-import {
-  transferFormFromTransfer,
-  transferFormError,
-  transferAmountError,
-  toTransferPayload,
-  type TransferFormValues
-} from "@/features/transfers/transferModel";
-import { invalidateTransferDependents } from "@/features/transfers/api";
 
 function resolveTransferEditTarget(transferGroupId: string): string {
   return `/transfers/edit/${transferGroupId}`;
