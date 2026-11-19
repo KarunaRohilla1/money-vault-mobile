@@ -7,6 +7,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { ErrorView, LoadingSkeleton, PrimaryButton, SecondaryButton } from "@/components/ui";
 import { CaptureCard } from "@/features/inbox/components/CaptureCard";
 import { EmptyInbox } from "@/features/inbox/components/EmptyInbox";
+import { RejectConfirmationModal } from "@/features/inbox/components/RejectConfirmationModal";
 import { StatementImportCard } from "@/features/inbox/components/StatementImportCard";
 import { SwipeableDraftCard } from "@/features/inbox/components/SwipeableDraftCard";
 import { useCaptureDraftStore } from "@/features/inbox/captureDraftStore";
@@ -58,6 +59,8 @@ export function InboxScreen() {
   const setApproved = useCaptureDraftStore((state) => state.setApproved);
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [rejectTargetDraft, setRejectTargetDraft] = useState<DraftTransactionApi | null>(null);
+  const [bulkRejectModalOpen, setBulkRejectModalOpen] = useState(false);
 
   const allDrafts = useMemo(
     () => [...inbox.needsReview, ...inbox.ready, ...inbox.failed],
@@ -108,6 +111,36 @@ export function InboxScreen() {
     }
   }
 
+  async function handleRejectSingle() {
+    if (!rejectTargetDraft?.id) {
+      return;
+    }
+
+    try {
+      await capture.rejectDraft(rejectTargetDraft.id);
+      setRejectTargetDraft(null);
+      showToast(INBOX_COPY.rejectedSuccessToast);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Unable to reject draft.");
+    }
+  }
+
+  async function handleBulkReject() {
+    if (selectedIds.length === 0) {
+      return;
+    }
+
+    try {
+      await capture.rejectMany(selectedIds);
+      const count = selectedIds.length;
+      setBulkRejectModalOpen(false);
+      exitSelection();
+      showToast(INBOX_COPY.rejectedBulkSuccessToast(count));
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Unable to reject drafts.");
+    }
+  }
+
   async function approveDraftIds(ids: number[]) {
     if (ids.length === 0) {
       showToast("Select ready drafts to approve.");
@@ -155,6 +188,7 @@ export function InboxScreen() {
         selectionMode={selectionMode}
         onApprove={() => void handleApprove(draft)}
         onDelete={() => void handleDelete(draft)}
+        onReject={() => setRejectTargetDraft(draft)}
         onLongPress={() => {
           if (!draft.id) {
             return;
@@ -227,14 +261,58 @@ export function InboxScreen() {
           >
             <MaterialCommunityIcons color={theme.colors.text.DEFAULT} name="arrow-left" size={theme.icons.md} />
           </Pressable>
-          {selectionMode ? (
-            <Pressable accessibilityRole="button" className="absolute right-0 top-0 z-10 px-2 py-3" onPress={exitSelection}>
-              <Text className="font-sans text-sm font-semibold text-brand-soft">Cancel</Text>
+          {allDrafts.length > 0 ? (
+            <Pressable
+              accessibilityRole="button"
+              className="absolute right-0 top-0 z-10 px-2 py-3"
+              onPress={() => {
+                if (selectionMode) {
+                  exitSelection();
+                } else {
+                  setSelectionMode(true);
+                  setSelectedIds([]);
+                }
+              }}
+            >
+              <Text className="font-sans text-sm font-semibold text-brand-soft">
+                {selectionMode ? "Cancel" : "Select"}
+              </Text>
             </Pressable>
           ) : null}
           <Text className="font-sans text-3xl font-bold text-text">{INBOX_COPY.screenTitle}</Text>
           <Text className="font-sans text-sm text-text-muted">{INBOX_COPY.screenSubtitle}</Text>
         </View>
+
+        {selectionMode && allDrafts.length > 0 ? (
+          <View className="flex-row items-center justify-between rounded-xl border border-surface-border bg-surface px-4 py-3">
+            <Pressable
+              accessibilityRole="button"
+              className="flex-row items-center gap-2.5"
+              onPress={() => {
+                if (selectedIds.length === allDrafts.length) {
+                  setSelectedIds([]);
+                } else {
+                  const allIds = allDrafts
+                    .map((d) => d.id)
+                    .filter((id): id is number => typeof id === "number");
+                  setSelectedIds(allIds);
+                }
+              }}
+            >
+              <MaterialCommunityIcons
+                color={selectedIds.length === allDrafts.length ? theme.colors.brand.DEFAULT : theme.colors.text.muted}
+                name={selectedIds.length === allDrafts.length ? "checkbox-marked" : "checkbox-blank-outline"}
+                size={22}
+              />
+              <Text className="font-sans text-sm font-semibold text-text">
+                {selectedIds.length === allDrafts.length ? "Deselect All" : "Select All"}
+              </Text>
+            </Pressable>
+            <Text className="font-sans text-xs font-bold text-text-muted">
+              {selectedIds.length} of {allDrafts.length} selected
+            </Text>
+          </View>
+        ) : null}
 
         <View className="gap-3">
           <CaptureCard onPress={() => router.push(inboxRoutes.capture)} />
@@ -259,31 +337,56 @@ export function InboxScreen() {
       </ScrollView>
 
       {showFooter ? (
-        <View className="flex-row gap-3 border-t border-surface-border bg-background px-5 py-4">
+        <View className="border-t border-surface-border bg-background px-5 py-4">
           {selectionMode ? (
-            <>
-              <SecondaryButton className="flex-1" icon="trash-can-outline" onPress={() => void handleDeleteSelected()}>
-                {INBOX_COPY.deleteSelected} ({selectedIds.length})
+            <View className="flex-row gap-2">
+              <SecondaryButton
+                className="flex-1 border-rose-500/40"
+                disabled={selectedIds.length === 0 || capture.rejectPending}
+                loading={capture.rejectPending}
+                onPress={() => setBulkRejectModalOpen(true)}
+              >
+                <Text className="font-sans text-xs font-semibold text-rose-500">
+                  {INBOX_COPY.rejectSelected} ({selectedIds.length})
+                </Text>
               </SecondaryButton>
-              <PrimaryButton className="flex-1" icon="check-circle-outline" onPress={() => void approveDraftIds(selectedReadyIds)}>
-                {INBOX_COPY.readyApproveAll} ({selectedReadyIds.length})
-              </PrimaryButton>
-            </>
-          ) : (
-            <>
               <SecondaryButton
                 className="flex-1"
+                disabled={selectedIds.length === 0 || capture.deletePending}
                 icon="trash-can-outline"
-                onPress={() => {
-                  const ids = allDrafts.map((draft) => draft.id).filter((id): id is number => typeof id === "number");
-                  setSelectionMode(true);
-                  setSelectedIds(ids);
-                }}
+                onPress={() => void handleDeleteSelected()}
               >
-                Delete
+                <Text className="font-sans text-xs font-semibold text-text">
+                  {INBOX_COPY.deleteSelected} ({selectedIds.length})
+                </Text>
               </SecondaryButton>
               <PrimaryButton
                 className="flex-1"
+                disabled={selectedIds.length === 0 || capture.approvePending}
+                loading={capture.approvePending}
+                icon="check-circle-outline"
+                onPress={() => void approveDraftIds(selectedIds)}
+              >
+                <Text className="font-sans text-xs font-semibold text-text-inverse">
+                  Approve ({selectedIds.length})
+                </Text>
+              </PrimaryButton>
+            </View>
+          ) : (
+            <View className="flex-row gap-3">
+              <SecondaryButton
+                className="flex-1"
+                icon="checkbox-multiple-marked-outline"
+                onPress={() => {
+                  setSelectionMode(true);
+                  setSelectedIds([]);
+                }}
+              >
+                Select
+              </SecondaryButton>
+              <PrimaryButton
+                className="flex-1"
+                disabled={inbox.ready.length === 0}
                 icon="check-circle-outline"
                 onPress={() => {
                   const readyIds = inbox.ready.map((draft) => draft.id).filter((id): id is number => typeof id === "number");
@@ -292,10 +395,26 @@ export function InboxScreen() {
               >
                 {INBOX_COPY.readyApproveAll} ({inbox.ready.length})
               </PrimaryButton>
-            </>
+            </View>
           )}
         </View>
       ) : null}
+
+      <RejectConfirmationModal
+        loading={capture.rejectPending}
+        onClose={() => setRejectTargetDraft(null)}
+        onConfirm={() => void handleRejectSingle()}
+        visible={rejectTargetDraft !== null}
+      />
+
+      <RejectConfirmationModal
+        count={selectedIds.length}
+        isBulk
+        loading={capture.rejectPending}
+        onClose={() => setBulkRejectModalOpen(false)}
+        onConfirm={() => void handleBulkReject()}
+        visible={bulkRejectModalOpen}
+      />
     </SafeAreaView>
   );
 }

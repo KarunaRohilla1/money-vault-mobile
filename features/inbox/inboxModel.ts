@@ -45,6 +45,18 @@ export const INBOX_COPY = {
   needsAttentionSingular: "1 transaction waiting for review.",
   parsingFooter: "Parsing usually takes 2-3 seconds.",
   readyApproveAll: "Approve All",
+  rejectAction: "Reject",
+  rejectBulkModalMessage: (count: number) =>
+    `Are you sure you want to reject ${count} transactions? They will be permanently excluded from review and balances.`,
+  rejectBulkModalTitle: "Reject Transactions",
+  rejectCancel: "Cancel",
+  rejectConfirm: "Reject",
+  rejectModalMessage:
+    "Are you sure you want to reject this transaction? It will be permanently excluded from review and balances.",
+  rejectModalTitle: "Reject Transaction",
+  rejectSelected: "Reject Selected",
+  rejectedBulkSuccessToast: (count: number) => `${count} transactions rejected.`,
+  rejectedSuccessToast: "Transaction rejected.",
   saveToInbox: "Save to Inbox",
   screenSubtitle: "Capture. Review. Approve.",
   screenTitle: "Inbox",
@@ -105,12 +117,16 @@ export function isNeedsReviewDraft(draft: DraftTransactionApi) {
   return draft.status === "NEEDS_REVIEW";
 }
 
+export function isRejectedDraft(draft: DraftTransactionApi) {
+  return draft.status === "REJECTED";
+}
+
 export function statusBadgeTone(draft: DraftTransactionApi): StatusBadgeTone {
   if (isReadyDraft(draft)) {
     return "success";
   }
 
-  if (isFailedDraft(draft)) {
+  if (isFailedDraft(draft) || isRejectedDraft(draft)) {
     return "danger";
   }
 
@@ -118,6 +134,10 @@ export function statusBadgeTone(draft: DraftTransactionApi): StatusBadgeTone {
 }
 
 export function statusBadgeLabel(draft: DraftTransactionApi) {
+  if (isRejectedDraft(draft)) {
+    return "Rejected";
+  }
+
   if (isReadyDraft(draft)) {
     return "Ready to approve";
   }

@@ -2,9 +2,11 @@ import { useRouter } from "expo-router";
 
 import {
   useApproveCaptureDraftMutation,
+  useBulkRejectCaptureDraftsMutation,
   useCreateCaptureDraftMutation,
   useDeleteCaptureDraftMutation,
-  useParseCaptureMutation
+  useParseCaptureMutation,
+  useRejectCaptureDraftMutation
 } from "@/features/inbox/api";
 import { useCaptureDraftStore } from "@/features/inbox/captureDraftStore";
 import {
@@ -32,6 +34,8 @@ export function useCapture() {
   const createMutation = useCreateCaptureDraftMutation(token, vaultId);
   const approveMutation = useApproveCaptureDraftMutation(token, vaultId);
   const deleteMutation = useDeleteCaptureDraftMutation(token, vaultId);
+  const rejectMutation = useRejectCaptureDraftMutation(token, vaultId);
+  const bulkRejectMutation = useBulkRejectCaptureDraftsMutation(token, vaultId);
 
   function startCapture(nextRawText: string) {
     const trimmed = nextRawText.trim();
@@ -72,11 +76,25 @@ export function useCapture() {
     await deleteMutation.mutateAsync(draftId);
   }
 
+  async function rejectDraft(draftId: number) {
+    const response = await rejectMutation.mutateAsync(draftId);
+    return response.draftTransaction;
+  }
+
   async function approveMany(draftIds: number[]) {
     const results = [];
+    const errors = [];
 
     for (const draftId of draftIds) {
-      results.push(await approveDraft(draftId));
+      try {
+        results.push(await approveDraft(draftId));
+      } catch (err) {
+        errors.push(err);
+      }
+    }
+
+    if (results.length === 0 && errors.length > 0) {
+      throw errors[0];
     }
 
     return results;
@@ -86,6 +104,11 @@ export function useCapture() {
     for (const draftId of draftIds) {
       await deleteDraft(draftId);
     }
+  }
+
+  async function rejectMany(draftIds: number[]) {
+    const response = await bulkRejectMutation.mutateAsync(draftIds);
+    return response.draftTransactions;
   }
 
   return {
@@ -104,6 +127,9 @@ export function useCapture() {
     parseError: parseMutation.error,
     parsePending: parseMutation.isPending,
     rawText,
+    rejectDraft,
+    rejectMany,
+    rejectPending: rejectMutation.isPending || bulkRejectMutation.isPending,
     saveToInbox,
     setDraft,
     setRawText,

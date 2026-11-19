@@ -83,6 +83,44 @@ describe("capture api client", () => {
         });
       }
 
+      if (url.endsWith("/api/capture/drafts/11/reject") && method === "POST") {
+        return new Response(
+          JSON.stringify({
+            draftTransaction: {
+              amount: 450,
+              confidence: { overall: 88 },
+              id: 11,
+              merchant: "Swiggy",
+              rawText: "paid swiggy",
+              rejectedAt: "2026-08-08T12:00:00Z",
+              status: "REJECTED",
+              vaultId: 4
+            }
+          }),
+          { headers: { "Content-Type": "application/json" }, status: 200 }
+        );
+      }
+
+      if (url.endsWith("/api/capture/drafts/bulk-reject") && method === "POST") {
+        return new Response(
+          JSON.stringify({
+            draftTransactions: [
+              {
+                amount: 450,
+                confidence: { overall: 88 },
+                id: 11,
+                merchant: "Swiggy",
+                rawText: "paid swiggy",
+                status: "REJECTED",
+                vaultId: 4
+              }
+            ],
+            rejectedCount: 1
+          }),
+          { headers: { "Content-Type": "application/json" }, status: 200 }
+        );
+      }
+
       return new Response("not found", { status: 404 });
     });
     globalThis.fetch = fetchMock as typeof fetch;
@@ -108,6 +146,23 @@ describe("capture api client", () => {
     });
 
     await expect(apiClient.deleteCaptureDraft("token", 11)).resolves.toEqual({ status: "ok" });
+
+    await expect(apiClient.rejectCaptureDraft("token", 11)).resolves.toMatchObject({
+      draftTransaction: {
+        id: 11,
+        status: "REJECTED"
+      }
+    });
+
+    await expect(apiClient.bulkRejectCaptureDrafts("token", { draftIds: [11] })).resolves.toMatchObject({
+      draftTransactions: [
+        {
+          id: 11,
+          status: "REJECTED"
+        }
+      ],
+      rejectedCount: 1
+    });
 
     expect(fetchMock).toHaveBeenCalledWith(
       "https://api.money-vault.test/api/capture/parse",

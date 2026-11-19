@@ -174,7 +174,7 @@ export function detectDuplicates(
 
   return transactions.map((tx) => ({
     ...tx,
-    isDuplicate: existingKeys.has(duplicateKey(tx.date, tx.amount))
+    isDuplicate: Boolean(tx.isDuplicate) || existingKeys.has(duplicateKey(tx.date, tx.amount))
   }));
 }
 

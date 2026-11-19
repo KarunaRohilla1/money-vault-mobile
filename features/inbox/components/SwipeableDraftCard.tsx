@@ -16,6 +16,7 @@ interface SwipeableDraftCardProps {
   onDelete: () => void;
   onLongPress: () => void;
   onPress: () => void;
+  onReject?: () => void;
   selected: boolean;
   selectionMode: boolean;
 }
@@ -28,6 +29,7 @@ export function SwipeableDraftCard({
   onDelete,
   onLongPress,
   onPress,
+  onReject,
   selected,
   selectionMode
 }: SwipeableDraftCardProps) {
@@ -78,17 +80,31 @@ export function SwipeableDraftCard({
       }}
       renderRightActions={(_progress, dragX) => {
         const scale = dragX.interpolate({
-          inputRange: [-80, 0],
+          inputRange: [-140, 0],
           outputRange: [1, 0.85],
           extrapolate: "clamp"
         });
 
         return (
-          <Animated.View style={{ transform: [{ scale }] }} className="ml-2 justify-center">
+          <Animated.View style={{ transform: [{ scale }] }} className="ml-2 flex-row items-center gap-2">
+            {onReject ? (
+              <Pressable
+                accessibilityLabel="Reject draft"
+                accessibilityRole="button"
+                className="h-full min-w-20 items-center justify-center rounded-xl bg-rose-700 px-3"
+                onPress={() => {
+                  swipeableRef.current?.close();
+                  onReject();
+                }}
+              >
+                <MaterialCommunityIcons color={theme.colors.text.inverse} name="close-circle-outline" size={theme.icons.md} />
+                <Text className="mt-1 font-sans text-xs font-bold text-text-inverse">Reject</Text>
+              </Pressable>
+            ) : null}
             <Pressable
               accessibilityLabel="Delete draft"
               accessibilityRole="button"
-              className="h-full min-w-24 items-center justify-center rounded-xl bg-state-danger px-4"
+              className="h-full min-w-20 items-center justify-center rounded-xl bg-state-danger px-3"
               onPress={() => {
                 swipeableRef.current?.close();
                 onDelete();

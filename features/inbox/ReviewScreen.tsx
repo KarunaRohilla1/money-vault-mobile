@@ -4,11 +4,12 @@ import { useEffect, useMemo, useState } from "react";
 import { Pressable, Text, TextInput, View } from "react-native";
 
 import { Screen } from "@/components/layout/Screen";
-import { BottomSheet, PrimaryButton } from "@/components/ui";
+import { BottomSheet, PrimaryButton, SecondaryButton } from "@/components/ui";
 import { useAccountsQuery } from "@/features/accounts/api";
 import { useCategoriesQuery } from "@/features/categories/api";
 import { useCaptureDraftStore } from "@/features/inbox/captureDraftStore";
 import { ConfidenceBadge } from "@/features/inbox/components/ConfidenceBadge";
+import { RejectConfirmationModal } from "@/features/inbox/components/RejectConfirmationModal";
 import { ReviewForm } from "@/features/inbox/components/ReviewForm";
 import { useCapture } from "@/features/inbox/hooks/useCapture";
 import {
@@ -70,6 +71,7 @@ function ReviewScreenContent({
   const [categorySearch, setCategorySearch] = useState("");
   const [datePickerVisible, setDatePickerVisible] = useState(false);
   const [datePickerValue, setDatePickerValue] = useState(todayLocalIso());
+  const [rejectModalVisible, setRejectModalVisible] = useState(false);
 
   const accounts = accountsQuery.data ?? [];
   const categories = useMemo(() => {
@@ -107,6 +109,23 @@ function ReviewScreenContent({
     }
   }
 
+  async function handleReject() {
+    if (!draft.id) {
+      showToast("Draft is missing an id.");
+      return;
+    }
+
+    try {
+      await capture.rejectDraft(draft.id);
+      showToast(INBOX_COPY.rejectedSuccessToast);
+      setRejectModalVisible(false);
+      capture.clearSession();
+      router.replace(inboxRoutes.root);
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : "Unable to reject draft.");
+    }
+  }
+
   return (
     <Screen contentClassName="gap-5 px-5 pb-10 pt-4">
       <View className="relative items-center gap-2 pt-2">
@@ -141,6 +160,17 @@ function ReviewScreenContent({
       >
         {isCreate ? INBOX_COPY.saveToInbox : "Approve Transaction"}
       </PrimaryButton>
+
+      {!isCreate && draft.id ? (
+        <SecondaryButton
+          className="border-state-danger/40 bg-surface"
+          disabled={capture.rejectPending}
+          icon="close-circle-outline"
+          onPress={() => setRejectModalVisible(true)}
+        >
+          <Text className="font-sans text-base font-semibold text-state-danger">{INBOX_COPY.rejectAction}</Text>
+        </SecondaryButton>
+      ) : null}
 
       <Pressable
         accessibilityRole="button"
@@ -216,6 +246,13 @@ function ReviewScreenContent({
           }}
         />
       </BottomSheet>
+
+      <RejectConfirmationModal
+        loading={capture.rejectPending}
+        onClose={() => setRejectModalVisible(false)}
+        onConfirm={() => void handleReject()}
+        visible={rejectModalVisible}
+      />
     </Screen>
   );
 }

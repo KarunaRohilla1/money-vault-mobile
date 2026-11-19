@@ -115,6 +115,33 @@ describe("statementImportModel", () => {
       expect(result[0]?.isDuplicate).toBe(true);
       expect(original.isDuplicate).toBeUndefined();
     });
+
+    it("preserves backend-flagged isDuplicate when local matching also applies", () => {
+      // This simulates the case where the backend already set isDuplicate: true
+      // (e.g., for a rejected draft) and local detection also agrees
+      const extracted: ExtractedTransactionApi[] = [
+        { amount: 500, date: "2026-09-15", description: "Swiggy", direction: "debit", isDuplicate: true, rawLine: "tx" }
+      ];
+      const result = detectDuplicates(extracted, [{ amount: 500, date: "2026-09-15" }]);
+      expect(result[0]?.isDuplicate).toBe(true);
+    });
+
+    it("preserves backend-flagged isDuplicate even when local matching has no match", () => {
+      // Backend flagged it (e.g., rejected draft exists), local set has no match
+      const extracted: ExtractedTransactionApi[] = [
+        { amount: 500, date: "2026-09-15", description: "Swiggy", direction: "debit", isDuplicate: true, rawLine: "tx" }
+      ];
+      const result = detectDuplicates(extracted, []);  // empty local set
+      expect(result[0]?.isDuplicate).toBe(true);
+    });
+
+    it("does not falsely flag non-matching transaction as duplicate", () => {
+      const extracted: ExtractedTransactionApi[] = [
+        { amount: 300, date: "2026-09-20", description: "New item", direction: "debit", isDuplicate: false, rawLine: "tx" }
+      ];
+      const result = detectDuplicates(extracted, []);
+      expect(result[0]?.isDuplicate).toBe(false);
+    });
   });
 
   describe("extractedToDraftPayload", () => {

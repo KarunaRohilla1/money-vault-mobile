@@ -2,7 +2,9 @@ import {
   adaptInboxResponse,
   draftOverallConfidence,
   draftToReviewValues,
+  INBOX_COPY,
   inboxPendingCount,
+  isRejectedDraft,
   merchantInitials,
   needsAttentionMessage,
   reviewValuesToApprovePayload,
@@ -78,5 +80,27 @@ describe("inboxModel", () => {
       categoryId: 7,
       merchant: "Third Wave Coffee"
     });
+  });
+
+  it("isRejectedDraft correctly identifies REJECTED status", () => {
+    expect(isRejectedDraft(draft({ status: "REJECTED" }))).toBe(true);
+    expect(isRejectedDraft(draft({ status: "NEEDS_REVIEW" }))).toBe(false);
+    expect(isRejectedDraft(draft({ status: "APPROVED" }))).toBe(false);
+    expect(isRejectedDraft(draft({ status: "READY_TO_APPROVE" }))).toBe(false);
+  });
+
+  it("statusBadgeLabel returns 'Rejected' for REJECTED status", () => {
+    expect(statusBadgeLabel(draft({ status: "REJECTED" }))).toBe("Rejected");
+    expect(statusBadgeTone(draft({ status: "REJECTED" }))).toBe("danger");
+  });
+
+  it("INBOX_COPY has reject-related copy keys", () => {
+    expect(INBOX_COPY.rejectAction).toBe("Reject");
+    expect(INBOX_COPY.rejectSelected).toBe("Reject Selected");
+    expect(INBOX_COPY.rejectModalTitle).toBe("Reject Transaction");
+    expect(INBOX_COPY.rejectBulkModalTitle).toBe("Reject Transactions");
+    expect(INBOX_COPY.rejectedSuccessToast).toBe("Transaction rejected.");
+    expect(INBOX_COPY.rejectedBulkSuccessToast(3)).toBe("3 transactions rejected.");
+    expect(typeof INBOX_COPY.rejectBulkModalMessage(2)).toBe("string");
   });
 });

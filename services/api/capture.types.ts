@@ -1,4 +1,4 @@
-export type DraftStatusApi = "NEEDS_REVIEW" | "READY_TO_APPROVE" | "FAILED" | "DELETED" | "APPROVED";
+export type DraftStatusApi = "NEEDS_REVIEW" | "READY_TO_APPROVE" | "FAILED" | "DELETED" | "APPROVED" | "REJECTED";
 
 export interface DraftConfidenceApi {
   fields?: Record<string, number>;
@@ -22,6 +22,8 @@ export interface DraftTransactionApi {
   merchant?: string | null;
   notes?: string | null;
   rawText: string;
+  rejectionReason?: string | null;
+  rejectedAt?: string | null;
   status: DraftStatusApi | string;
   transactionType?: string | null;
   updatedAt?: string | null;
@@ -85,6 +87,19 @@ export interface CaptureApproveRequestApi {
 export interface CaptureApproveResponseApi {
   draftTransaction: DraftTransactionApi;
   transactionId: number;
+}
+
+export interface CaptureRejectResponseApi {
+  draftTransaction: DraftTransactionApi;
+}
+
+export interface CaptureBulkRejectRequestApi {
+  draftIds: number[];
+}
+
+export interface CaptureBulkRejectResponseApi {
+  draftTransactions: DraftTransactionApi[];
+  rejectedCount: number;
 }
 
 // Feature: statement import

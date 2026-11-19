@@ -2,11 +2,14 @@ import { request } from "@/services/api/core";
 import type {
   CaptureApproveRequestApi,
   CaptureApproveResponseApi,
+  CaptureBulkRejectRequestApi,
+  CaptureBulkRejectResponseApi,
   CaptureDraftCreateRequestApi,
   CaptureDraftResponseApi,
   CaptureInboxResponseApi,
   CaptureParseRequestApi,
   CaptureParseResponseApi,
+  CaptureRejectResponseApi,
   StatementImportRequestApi,
   StatementImportResponseApi,
   SuccessApiResponse
@@ -50,6 +53,23 @@ export function deleteCaptureDraft(token: string, draftId: number) {
   return request<SuccessApiResponse>({
     method: "DELETE",
     path: `/api/capture/drafts/${draftId}`,
+    token
+  });
+}
+
+export function rejectCaptureDraft(token: string, draftId: number) {
+  return request<CaptureRejectResponseApi>({
+    method: "POST",
+    path: `/api/capture/drafts/${draftId}/reject`,
+    token
+  });
+}
+
+export function bulkRejectCaptureDrafts(token: string, body: CaptureBulkRejectRequestApi) {
+  return request<CaptureBulkRejectResponseApi, CaptureBulkRejectRequestApi>({
+    body,
+    method: "POST",
+    path: "/api/capture/drafts/bulk-reject",
     token
   });
 }

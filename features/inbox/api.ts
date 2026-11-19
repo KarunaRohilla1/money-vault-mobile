@@ -56,6 +56,21 @@ export function useDeleteCaptureDraftMutation(token: string | null, vaultId: str
   });
 }
 
+export function useRejectCaptureDraftMutation(token: string | null, vaultId: string | null) {
+  return useMutation({
+    mutationFn: async (draftId: number) => apiClient.rejectCaptureDraft(token ?? "", draftId),
+    onSuccess: () => invalidateCaptureInbox(vaultId)
+  });
+}
+
+export function useBulkRejectCaptureDraftsMutation(token: string | null, vaultId: string | null) {
+  return useMutation({
+    mutationFn: async (draftIds: number[]) =>
+      apiClient.bulkRejectCaptureDrafts(token ?? "", { draftIds }),
+    onSuccess: () => invalidateCaptureInbox(vaultId)
+  });
+}
+
 // Feature: statement import
 export function useImportStatementMutation(token: string | null, vaultId: string | null) {
   return useMutation({
