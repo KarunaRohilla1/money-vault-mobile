@@ -54,20 +54,11 @@ export function TransactionDetailScreen({ transactionId }: TransactionDetailScre
   const currencyCode = useSettingsStore((state) => state.currencyCode);
   const locale = useSettingsStore((state) => state.locale);
   const [deleteVisible, setDeleteVisible] = useState(false);
-  const [showUpdatedBanner, setShowUpdatedBanner] = useState(false);
   const updatedTransactionId = useTransactionUpdateBannerStore((state) => state.updatedTransactionId);
   const clearUpdatedTransaction = useTransactionUpdateBannerStore((state) => state.clearUpdatedTransaction);
+  const showUpdatedBanner = transactionId !== null && updatedTransactionId === transactionId;
   const detailQuery = useTransactionDetailQuery(token, vaultId, transactionId);
   const deleteTransaction = useDeleteTransactionMutation(token, vaultId, sharedVaultId);
-
-  useEffect(() => {
-    if (transactionId === null || updatedTransactionId !== transactionId) {
-      return;
-    }
-
-    setShowUpdatedBanner(true);
-    clearUpdatedTransaction();
-  }, [clearUpdatedTransaction, transactionId, updatedTransactionId]);
 
   useEffect(() => {
     if (!showUpdatedBanner) {
@@ -75,11 +66,11 @@ export function TransactionDetailScreen({ transactionId }: TransactionDetailScre
     }
 
     const timer = setTimeout(() => {
-      setShowUpdatedBanner(false);
+      clearUpdatedTransaction();
     }, 4000);
 
     return () => clearTimeout(timer);
-  }, [showUpdatedBanner]);
+  }, [clearUpdatedTransaction, showUpdatedBanner]);
 
   if (transactionId === null) {
     return (
@@ -137,7 +128,7 @@ export function TransactionDetailScreen({ transactionId }: TransactionDetailScre
             <MaterialCommunityIcons name="check-circle-outline" size={theme.icons.sm} color={theme.colors.state.success} />
             <Text className="font-sans text-sm font-semibold text-state-success">Transaction updated</Text>
           </View>
-          <Pressable accessibilityLabel="Dismiss update confirmation" accessibilityRole="button" onPress={() => setShowUpdatedBanner(false)}>
+          <Pressable accessibilityLabel="Dismiss update confirmation" accessibilityRole="button" onPress={clearUpdatedTransaction}>
             <MaterialCommunityIcons name="close" size={theme.icons.xs} color={theme.colors.state.success} />
           </Pressable>
         </View>

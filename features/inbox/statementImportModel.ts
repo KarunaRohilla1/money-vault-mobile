@@ -284,7 +284,7 @@ export function buildInitialReviewTransactions(
     const scope: ExpenseScope = isSharedVault && !isCredit ? "Shared" : "Personal";
     const cleanDescription = sanitizeTransactionDescription(tx.description);
     const preselectedCategoryId =
-      categories.length > 0 ? resolveInitialSuggestedCategoryId(tx, scope, categories) : null;
+      categories.length > 0 ? resolveInitialSuggestedCategoryId(tx, scope, categories) : undefined;
     return {
       ...tx,
       accountId: tx.accountId ?? accountId ?? undefined,

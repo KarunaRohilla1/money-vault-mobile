@@ -1,6 +1,6 @@
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Modal, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 
 import { Screen } from "@/components/layout/Screen";
@@ -130,26 +130,21 @@ export function StatementReviewScreen() {
       categoriesQuery.data ?? []
     )
   );
-  const [appliedInitialSuggestions, setAppliedInitialSuggestions] = useState(
-    () => (categoriesQuery.data?.length ?? 0) > 0
-  );
 
-  useEffect(() => {
+  // Derive high-confidence initial category suggestions once categories finish loading
+  const resolvedTransactions = useMemo(() => {
     const loadedCategories = categoriesQuery.data;
-    if (appliedInitialSuggestions || !loadedCategories || loadedCategories.length === 0) {
-      return;
+    if (!loadedCategories || loadedCategories.length === 0) {
+      return transactions;
     }
-    setTransactions((prev) =>
-      prev.map((tx) => {
-        if (tx.categoryId && tx.categoryId > 0) {
-          return tx;
-        }
-        const suggestedId = resolveInitialSuggestedCategoryId(tx, tx.scope, loadedCategories);
-        return suggestedId ? { ...tx, categoryId: suggestedId } : tx;
-      })
-    );
-    setAppliedInitialSuggestions(true);
-  }, [appliedInitialSuggestions, categoriesQuery.data]);
+    return transactions.map((tx) => {
+      if (tx.categoryId !== undefined) {
+        return tx;
+      }
+      const suggestedId = resolveInitialSuggestedCategoryId(tx, tx.scope, loadedCategories);
+      return suggestedId ? { ...tx, categoryId: suggestedId } : { ...tx, categoryId: null };
+    });
+  }, [categoriesQuery.data, transactions]);
 
   // Existing inbox drafts for duplicate detection
   const existingDrafts = useMemo(() => {
@@ -161,11 +156,11 @@ export function StatementReviewScreen() {
   // Detected duplicates marked
   const annotatedTransactions = useMemo<ReviewTransactionItem[]>(
     () =>
-      detectDuplicates(transactions, existingDrafts).map((tx, idx) => ({
-        ...transactions[idx]!,
+      detectDuplicates(resolvedTransactions, existingDrafts).map((tx, idx) => ({
+        ...resolvedTransactions[idx]!,
         isDuplicate: Boolean(tx.isDuplicate)
       })),
-    [transactions, existingDrafts]
+    [resolvedTransactions, existingDrafts]
   );
 
   // Selection state — map index to boolean (non-duplicates selected by default)
@@ -262,10 +257,27 @@ export function StatementReviewScreen() {
     historicalAccountName: effectiveAccountName,
     balanceLabelFn: (acc) => accountBalanceLabel(acc, currencyCode, locale)
   });
+  const effectiveEditDefaults = useMemo(() => {
+    if (!isEditSharedExpense || participants.length === 0) {
+      return { allocationAmounts: editAmounts, allocationPercentages: editPercentages };
+    }
+    const hasMissingDefaults = participants.some(
+      (participant) =>
+        !(String(participant.id) in editAmounts) || !(String(participant.id) in editPercentages)
+    );
+    if (!hasMissingDefaults) {
+      return { allocationAmounts: editAmounts, allocationPercentages: editPercentages };
+    }
+    return defaultSplitValues(participants, editParsedAmount);
+  }, [editAmounts, editParsedAmount, editPercentages, isEditSharedExpense, participants]);
+
+  const effectiveEditAmounts = effectiveEditDefaults.allocationAmounts;
+  const effectiveEditPercentages = effectiveEditDefaults.allocationPercentages;
+
   const editPreviewItems = splitPreview(editParsedAmount, editSplitType, participants, {
     accountId: editAccountId,
-    allocationAmounts: editAmounts,
-    allocationPercentages: editPercentages,
+    allocationAmounts: effectiveEditAmounts,
+    allocationPercentages: effectiveEditPercentages,
     amount: editAmount,
     categoryId: editCategoryId,
     date: editDate,
@@ -275,25 +287,6 @@ export function StatementReviewScreen() {
     splitType: editSplitType,
     transactionType: editTransactionType
   });
-
-  useEffect(() => {
-    if (!isEditSharedExpense || participants.length === 0) {
-      return;
-    }
-
-    const hasMissingDefaults = participants.some(
-      (participant) =>
-        !(String(participant.id) in editAmounts) || !(String(participant.id) in editPercentages)
-    );
-
-    if (!hasMissingDefaults) {
-      return;
-    }
-
-    const defaults = defaultSplitValues(participants, editParsedAmount);
-    setEditAmounts(defaults.allocationAmounts);
-    setEditPercentages(defaults.allocationPercentages);
-  }, [editAmounts, editParsedAmount, editPercentages, isEditSharedExpense, participants]);
 
   function clearEditError(field: keyof TransactionFormErrorMap) {
     setEditErrors((current) => {
@@ -494,8 +487,8 @@ export function StatementReviewScreen() {
 
     const formValues: TransactionFormValues = {
       accountId: editAccountId,
-      allocationAmounts: editAmounts,
-      allocationPercentages: editPercentages,
+      allocationAmounts: effectiveEditAmounts,
+      allocationPercentages: effectiveEditPercentages,
       amount: editAmount,
       categoryId: editCategoryId,
       date: editDate,
@@ -530,8 +523,8 @@ export function StatementReviewScreen() {
           accountName:
             targetAccount?.name ??
             (targetMemberAccount ? `${targetMemberAccount.name} (${targetMemberAccount.ownerDisplayName})` : target.accountName),
-          allocationAmounts: effectiveScope === "Shared" ? editAmounts : undefined,
-          allocationPercentages: effectiveScope === "Shared" ? editPercentages : undefined,
+          allocationAmounts: effectiveScope === "Shared" ? effectiveEditAmounts : undefined,
+          allocationPercentages: effectiveScope === "Shared" ? effectiveEditPercentages : undefined,
           amount: parsedAmount,
           categoryId: editCategoryId,
           date: editDate,
@@ -1300,16 +1293,27 @@ export function StatementReviewScreen() {
                     items={editPreviewItems}
                     locale={locale}
                     splitType={editSplitType}
-                    values={{ allocationAmounts: editAmounts, allocationPercentages: editPercentages }}
+                    values={{ allocationAmounts: effectiveEditAmounts, allocationPercentages: effectiveEditPercentages }}
                     onAmountChange={(participantId, value) => {
                       setEditAmounts((prev) =>
-                        rebalanceTwoParticipantAmounts(participants, prev, participantId, value, editParsedAmount)
+                        rebalanceTwoParticipantAmounts(
+                          participants,
+                          Object.keys(prev).length > 0 ? prev : effectiveEditAmounts,
+                          participantId,
+                          value,
+                          editParsedAmount
+                        )
                       );
                       clearEditError("split");
                     }}
                     onPercentageChange={(participantId, value) => {
                       setEditPercentages((prev) =>
-                        rebalanceTwoParticipantPercentages(participants, prev, participantId, value)
+                        rebalanceTwoParticipantPercentages(
+                          participants,
+                          Object.keys(prev).length > 0 ? prev : effectiveEditPercentages,
+                          participantId,
+                          value
+                        )
                       );
                       clearEditError("split");
                     }}

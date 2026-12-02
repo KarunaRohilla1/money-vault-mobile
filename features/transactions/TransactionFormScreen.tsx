@@ -2,7 +2,7 @@ import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
-import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
+import { Pressable, Text, TextInput, View } from "react-native";
 import { z } from "zod";
 
 import { Screen } from "@/components/layout/Screen";
@@ -48,9 +48,7 @@ import {
   resolveSelectedAccountDisplay,
   splitPreview,
   transactionFormErrors,
-  type ExpenseScope,
   type SplitParticipant,
-  type SplitType,
   type TransactionFormErrorMap,
   type TransactionFormValues,
   type TransactionKind
