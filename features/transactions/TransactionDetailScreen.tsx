@@ -1,11 +1,12 @@
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 
 import { Screen } from "@/components/layout/Screen";
 import { BottomSheet, CurrencyText, ErrorView, LoadingSkeleton, PrimaryButton, SecondaryButton } from "@/components/ui";
 import { useDeleteTransactionMutation, useTransactionDetailQuery } from "@/features/transactions/api";
+import { useTransactionUpdateBannerStore } from "@/features/transactions/transactionUpdateBannerStore";
 import { formatIsoDateOnly } from "@/lib/date";
 import { showToast } from "@/lib/toast";
 import { useAuthStore } from "@/stores/authStore";
@@ -53,8 +54,32 @@ export function TransactionDetailScreen({ transactionId }: TransactionDetailScre
   const currencyCode = useSettingsStore((state) => state.currencyCode);
   const locale = useSettingsStore((state) => state.locale);
   const [deleteVisible, setDeleteVisible] = useState(false);
+  const [showUpdatedBanner, setShowUpdatedBanner] = useState(false);
+  const updatedTransactionId = useTransactionUpdateBannerStore((state) => state.updatedTransactionId);
+  const clearUpdatedTransaction = useTransactionUpdateBannerStore((state) => state.clearUpdatedTransaction);
   const detailQuery = useTransactionDetailQuery(token, vaultId, transactionId);
   const deleteTransaction = useDeleteTransactionMutation(token, vaultId, sharedVaultId);
+
+  useEffect(() => {
+    if (transactionId === null || updatedTransactionId !== transactionId) {
+      return;
+    }
+
+    setShowUpdatedBanner(true);
+    clearUpdatedTransaction();
+  }, [clearUpdatedTransaction, transactionId, updatedTransactionId]);
+
+  useEffect(() => {
+    if (!showUpdatedBanner) {
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      setShowUpdatedBanner(false);
+    }, 4000);
+
+    return () => clearTimeout(timer);
+  }, [showUpdatedBanner]);
 
   if (transactionId === null) {
     return (
@@ -105,6 +130,18 @@ export function TransactionDetailScreen({ transactionId }: TransactionDetailScre
         <Text className="font-sans text-lg font-bold text-text">Transaction Detail</Text>
         <View className="h-11 w-11" />
       </View>
+
+      {showUpdatedBanner ? (
+        <View className="flex-row items-center justify-between gap-3 rounded-lg border border-state-success bg-surface px-4 py-3">
+          <View className="flex-row items-center gap-2">
+            <MaterialCommunityIcons name="check-circle-outline" size={theme.icons.sm} color={theme.colors.state.success} />
+            <Text className="font-sans text-sm font-semibold text-state-success">Transaction updated</Text>
+          </View>
+          <Pressable accessibilityLabel="Dismiss update confirmation" accessibilityRole="button" onPress={() => setShowUpdatedBanner(false)}>
+            <MaterialCommunityIcons name="close" size={theme.icons.xs} color={theme.colors.state.success} />
+          </Pressable>
+        </View>
+      ) : null}
 
       <View className="items-center rounded-lg border border-surface-border bg-surface p-5">
         <View className="mb-3 h-14 w-14 items-center justify-center rounded-full bg-brand-deep">
@@ -170,6 +207,15 @@ export function TransactionDetailScreen({ transactionId }: TransactionDetailScre
         <PrimaryButton onPress={() => router.push(`/transaction/edit/${transaction.id}` as never)}>Edit</PrimaryButton>
         <SecondaryButton onPress={() => setDeleteVisible(true)}>Delete</SecondaryButton>
       </View>
+
+      <Pressable
+        accessibilityLabel="All Transactions"
+        accessibilityRole="link"
+        className="items-center py-2 active:opacity-70"
+        onPress={() => router.replace("/transactions" as never)}
+      >
+        <Text className="font-sans text-sm font-medium text-text-muted">← All Transactions</Text>
+      </Pressable>
 
       <BottomSheet visible={deleteVisible} title="Delete Transaction" onClose={() => setDeleteVisible(false)}>
         <View className="gap-4">

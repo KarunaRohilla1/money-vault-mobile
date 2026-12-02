@@ -6,7 +6,7 @@ import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, SectionLi
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Screen } from "@/components/layout/Screen";
-import { BottomSheet, CurrencyText, EmptyState, ErrorView, LoadingSkeleton, PrimaryButton, SecondaryButton } from "@/components/ui";
+import { BottomSheet, CalendarDatePicker, CurrencyText, EmptyState, ErrorView, LoadingSkeleton, PrimaryButton, SecondaryButton } from "@/components/ui";
 import { useAccountsQuery } from "@/features/accounts/api";
 import { useCategoriesQuery } from "@/features/categories/api";
 import { useTransactionMonthRangeQuery, useTransactionsQuery } from "@/features/transactions/api";
@@ -32,7 +32,19 @@ import {
   type DatePreset,
   type TransactionTypeFilter
 } from "@/features/transactions/transactionFilterModel";
-import { buildMonths, currentMonthKey, groupMonthsByYear, monthLabel, transactionCsvFilename, transactionsToCsv } from "@/features/transactions/transactionHistoryModel";
+import {
+  adjacentMonth,
+  buildMonths,
+  currentMonthKey,
+  filterTransactionsByDateRange,
+  groupMonthsByYear,
+  monthDateBounds,
+  monthLabel,
+  transactionsToXlsxBase64,
+  transactionXlsxFilename,
+  validateExportDateRange
+} from "@/features/transactions/transactionHistoryModel";
+import { apiClient } from "@/services/api/client";
 import type { AccountApi, CategoryApi, TransactionFiltersApi, TransactionHistoryItemApi, TransactionHistorySectionApi } from "@/services/api/types";
 import { useAuthStore } from "@/stores/authStore";
 import { useSettingsStore } from "@/stores/settingsStore";
@@ -142,17 +154,12 @@ const TransactionRow = memo(function TransactionRow({
             </Text>
           </View>
         </View>
-        <View className="ml-2 max-w-32 shrink items-end">
+        <View className="ml-2 max-w-32 shrink items-end justify-center">
           {item.time ? <Text className="mb-0.5 font-sans text-[11px] text-text-muted">{item.time}</Text> : null}
           <View className="max-w-full flex-row items-center">
             <Text className={amountClassName(item)}>{signedPrefix(item)}</Text>
             <CurrencyText value={item.amount} currencyCode={currencyCode} locale={locale} className={amountClassName(item)} />
           </View>
-          {item.runningBalance !== null && item.runningBalance !== undefined ? (
-            <Text className={transactionLayout.balanceMetaClassName} numberOfLines={1}>
-              Balance <CurrencyText value={item.runningBalance} currencyCode={currencyCode} locale={locale} className="text-[11px] text-text-muted" />
-            </Text>
-          ) : null}
         </View>
         <View className="ml-2">
           <MaterialCommunityIcons name="chevron-right" size={theme.icons.sm} color={theme.colors.text.subtle} />
@@ -195,6 +202,12 @@ function TransactionsScreenContent({ vaultId }: { vaultId: string | null }) {
   const [categorySearch, setCategorySearch] = useState("");
   const [monthPickerVisible, setMonthPickerVisible] = useState(false);
   const [exportVisible, setExportVisible] = useState(false);
+  const [exportStartDate, setExportStartDate] = useState(() => monthDateBounds(initialPeriod.month).startDate);
+  const [exportEndDate, setExportEndDate] = useState(() => monthDateBounds(initialPeriod.month).endDate);
+  const [exportDateTarget, setExportDateTarget] = useState<"start" | "end" | null>(null);
+  const [exportTempDate, setExportTempDate] = useState("");
+  const [isExporting, setIsExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
   const monthRangeQuery = useTransactionMonthRangeQuery(token, vaultId);
   const accountsQuery = useAccountsQuery(token, vaultId);
   const categoriesQuery = useCategoriesQuery(token, vaultId);
@@ -203,6 +216,9 @@ function TransactionsScreenContent({ vaultId }: { vaultId: string | null }) {
   const months = useMemo(() => buildMonths(monthRangeQuery.data?.oldestMonth, monthRangeQuery.data?.latestMonth), [monthRangeQuery.data]);
   const monthGroups = useMemo(() => groupMonthsByYear(months, locale), [locale, months]);
   const selectedMonth = months.includes(month) ? month : months[0] ?? currentMonthKey();
+  const prevMonth = adjacentMonth(months, selectedMonth, "prev");
+  const nextMonth = adjacentMonth(months, selectedMonth, "next");
+  const exportDateValidationError = validateExportDateRange(exportStartDate, exportEndDate);
   const transactionFilters = useMemo<TransactionFiltersApi>(
     () =>
       toApiFilters({
@@ -257,14 +273,116 @@ function TransactionsScreenContent({ vaultId }: { vaultId: string | null }) {
     setCategorySearch("");
   };
 
-  const exportCsv = async () => {
-    const filename = transactionCsvFilename(selectedMonth);
-    const csv = transactionsToCsv(sections);
-    await Share.share({
-      message: `${filename}\n\n${csv}`,
-      title: filename
-    });
-    setExportVisible(false);
+  const openExportSheet = () => {
+    const bounds = monthDateBounds(selectedMonth);
+    setExportStartDate(bounds.startDate);
+    setExportEndDate(bounds.endDate);
+    setExportDateTarget(null);
+    setExportError(null);
+    setExportVisible(true);
+  };
+
+  const openExportDatePicker = (target: "start" | "end") => {
+    setExportTempDate(target === "start" ? exportStartDate : exportEndDate);
+    setExportDateTarget(target);
+  };
+
+  const confirmExportDate = () => {
+    if (exportDateTarget === "start") {
+      setExportStartDate(exportTempDate);
+    } else if (exportDateTarget === "end") {
+      setExportEndDate(exportTempDate);
+    }
+    setExportError(null);
+    setExportDateTarget(null);
+  };
+
+  const exportXlsx = async () => {
+    if (exportDateValidationError) {
+      setExportError(exportDateValidationError);
+      return;
+    }
+    if (!token || !vaultId) {
+      setExportError("Please sign in and select an active vault before exporting.");
+      return;
+    }
+
+    setIsExporting(true);
+    setExportError(null);
+    try {
+      const response = await apiClient.getTransactions(token, {
+        dateFrom: exportStartDate,
+        dateTo: exportEndDate,
+        sortBy: "Newest"
+      });
+      const items = filterTransactionsByDateRange(response.sections ?? [], exportStartDate, exportEndDate);
+      if (items.length === 0) {
+        setExportError("No transactions found in the selected date range.");
+        return;
+      }
+
+      const filename = transactionXlsxFilename(exportStartDate, exportEndDate);
+      const base64 = transactionsToXlsxBase64(items);
+      const { File, Paths } = await import("expo-file-system");
+      const file = new File(Paths.cache, filename);
+      file.write(base64, { encoding: "base64" });
+
+      let shared = false;
+      try {
+        const Sharing = await import("expo-sharing");
+        if (await Sharing.isAvailableAsync()) {
+          await Sharing.shareAsync(file.uri, {
+            dialogTitle: filename,
+            mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            UTI: "com.microsoft.excel.xlsx"
+          });
+          shared = true;
+        }
+      } catch {
+        // ExpoSharing native module may not be linked in an older dev client build.
+      }
+
+      if (!shared) {
+        if (Platform.OS === "ios") {
+          await Share.share({
+            title: filename,
+            url: file.uri
+          });
+          shared = true;
+        } else {
+          try {
+            const legacyFs = await import("expo-file-system/legacy");
+            const permissions = await legacyFs.StorageAccessFramework.requestDirectoryPermissionsAsync();
+            if (!permissions.granted) {
+              setExportError("Export cancelled.");
+              return;
+            }
+            const destUri = await legacyFs.StorageAccessFramework.createFileAsync(
+              permissions.directoryUri,
+              filename,
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            );
+            await legacyFs.StorageAccessFramework.writeAsStringAsync(destUri, base64, {
+              encoding: legacyFs.EncodingType.Base64
+            });
+            shared = true;
+          } catch {
+            setExportError(
+              "File sharing requires rebuilding the app with expo-sharing, or granting folder access."
+            );
+            return;
+          }
+        }
+      }
+
+      if (shared) {
+        setExportVisible(false);
+      }
+    } catch (err) {
+      setExportError(err instanceof Error ? err.message : "Failed to export transactions.");
+    } finally {
+      setIsExporting(false);
+    }
   };
 
   const listHeader = (
@@ -272,12 +390,50 @@ function TransactionsScreenContent({ vaultId }: { vaultId: string | null }) {
       <View className="flex-row items-start justify-between gap-3">
         <View className="min-w-0 flex-1 gap-1">
           <Text className="font-sans text-4xl font-bold text-text">Transactions</Text>
-          <Pressable accessibilityRole="button" className="flex-row items-center gap-1.5 self-start" onPress={() => setMonthPickerVisible(true)}>
-            <Text className="font-sans text-lg font-semibold text-brand-soft">{monthLabel(selectedMonth, locale)}</Text>
-            <MaterialCommunityIcons name="chevron-down" size={theme.icons.sm} color={theme.colors.brand.soft} />
-          </Pressable>
+          <View className="flex-row items-center gap-1 self-start">
+            <Pressable
+              accessibilityLabel="Previous month"
+              accessibilityRole="button"
+              className="h-8 w-8 items-center justify-center rounded-full"
+              disabled={!prevMonth}
+              hitSlop={6}
+              onPress={() => {
+                if (prevMonth) {
+                  setMonth(prevMonth);
+                }
+              }}
+            >
+              <MaterialCommunityIcons
+                name="chevron-left"
+                size={theme.icons.md}
+                color={prevMonth ? theme.colors.brand.soft : theme.colors.text.subtle}
+              />
+            </Pressable>
+            <Pressable accessibilityRole="button" className="flex-row items-center gap-1.5" onPress={() => setMonthPickerVisible(true)}>
+              <Text className="font-sans text-lg font-semibold text-brand-soft">{monthLabel(selectedMonth, locale)}</Text>
+              <MaterialCommunityIcons name="chevron-down" size={theme.icons.sm} color={theme.colors.brand.soft} />
+            </Pressable>
+            <Pressable
+              accessibilityLabel="Next month"
+              accessibilityRole="button"
+              className="h-8 w-8 items-center justify-center rounded-full"
+              disabled={!nextMonth}
+              hitSlop={6}
+              onPress={() => {
+                if (nextMonth) {
+                  setMonth(nextMonth);
+                }
+              }}
+            >
+              <MaterialCommunityIcons
+                name="chevron-right"
+                size={theme.icons.md}
+                color={nextMonth ? theme.colors.brand.soft : theme.colors.text.subtle}
+              />
+            </Pressable>
+          </View>
         </View>
-        <Pressable accessibilityLabel="More transaction actions" accessibilityRole="button" className="h-10 w-10 items-center justify-center rounded-full bg-surface" onPress={() => setExportVisible(true)}>
+        <Pressable accessibilityLabel="More transaction actions" accessibilityRole="button" className="h-10 w-10 items-center justify-center rounded-full bg-surface" onPress={openExportSheet}>
           <MaterialCommunityIcons name="dots-vertical" size={theme.icons.md} color={theme.colors.text.muted} />
         </Pressable>
       </View>
@@ -444,13 +600,56 @@ function TransactionsScreenContent({ vaultId }: { vaultId: string | null }) {
         onToggle={(categoryId) => setDraftFilters((current) => ({ ...current, categoryIds: toggleId(current.categoryIds, categoryId) }))}
       />
 
-      <BottomSheet visible={exportVisible} title="Transactions" onClose={() => setExportVisible(false)}>
-        <View className="gap-3">
-          <PrimaryButton icon="file-delimited-outline" disabled={sections.length === 0} onPress={exportCsv}>
-            Export CSV
-          </PrimaryButton>
-          <SecondaryButton onPress={() => setExportVisible(false)}>Cancel</SecondaryButton>
-        </View>
+      <BottomSheet
+        visible={exportVisible}
+        title={exportDateTarget === "start" ? "Start Date" : exportDateTarget === "end" ? "End Date" : "Export Excel (.xlsx)"}
+        onClose={() => {
+          setExportDateTarget(null);
+          setExportVisible(false);
+        }}
+      >
+        {exportDateTarget !== null ? (
+          <CalendarDatePicker
+            locale={locale}
+            selectedDate={exportTempDate}
+            setSelectedDate={setExportTempDate}
+            onCancel={() => setExportDateTarget(null)}
+            onConfirm={confirmExportDate}
+          />
+        ) : (
+          <View className="gap-3">
+            <Pressable
+              accessibilityRole="button"
+              className="flex-row items-center justify-between rounded-lg border border-surface-border bg-surface px-4 py-3"
+              onPress={() => openExportDatePicker("start")}
+            >
+              <Text className="font-sans text-sm text-text-muted">Start Date</Text>
+              <Text className="font-sans text-sm font-semibold text-text">{formatDisplayDate(exportStartDate, locale)}</Text>
+            </Pressable>
+            <Pressable
+              accessibilityRole="button"
+              className="flex-row items-center justify-between rounded-lg border border-surface-border bg-surface px-4 py-3"
+              onPress={() => openExportDatePicker("end")}
+            >
+              <Text className="font-sans text-sm text-text-muted">End Date</Text>
+              <Text className="font-sans text-sm font-semibold text-text">{formatDisplayDate(exportEndDate, locale)}</Text>
+            </Pressable>
+            {exportDateValidationError || exportError ? (
+              <Text className="font-sans text-xs font-semibold text-accent-rose">
+                {exportDateValidationError ?? exportError}
+              </Text>
+            ) : null}
+            <PrimaryButton
+              icon="file-excel-outline"
+              disabled={Boolean(exportDateValidationError) || isExporting}
+              loading={isExporting}
+              onPress={exportXlsx}
+            >
+              Export Excel (.xlsx)
+            </PrimaryButton>
+            <SecondaryButton onPress={() => setExportVisible(false)}>Cancel</SecondaryButton>
+          </View>
+        )}
       </BottomSheet>
     </Screen>
   );

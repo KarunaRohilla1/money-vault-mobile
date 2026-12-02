@@ -33,6 +33,7 @@
       "expo-local-authentication",
       "expo-font",
       "expo-status-bar",
+      "expo-sharing",
       [
         "expo-image-picker",
         {

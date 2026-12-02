@@ -121,14 +121,19 @@ export interface ExtractedTransactionApi {
   accountId?: number | null | undefined;
   accountName?: string | null | undefined;
   amount: number;
+  categoryConfidence?: number | undefined;
   date: string;
   description: string;
   direction: "debit" | "credit";
   /** True when a matching draft already exists in the inbox (same date + amount). */
   isDuplicate?: boolean;
+  normalizedMerchant?: string | null | undefined;
   notes?: string | null;
   /** The raw source line from the statement for reference. */
   rawLine: string;
+  suggestedCategoryId?: number | null | undefined;
+  suggestedCategoryName?: string | null | undefined;
+  suggestionSource?: string | null | undefined;
 }
 
 export interface StatementImportResponseApi {

@@ -1,6 +1,7 @@
 import type {
   CaptureApproveRequestApi,
   CaptureDraftCreateRequestApi,
+  CategoryApi,
   DraftTransactionApi,
   ExtractedTransactionApi
 } from "@/services/api/types";
@@ -8,10 +9,14 @@ import {
   ALLOCATION_EQUAL,
   ALLOCATION_FIXED,
   ALLOCATION_PERCENTAGE,
+  filterTransactionCategories,
   type ExpenseScope,
   type SplitParticipant,
   type SplitType
 } from "@/features/transactions/transactionFormModel";
+
+export const HIGH_CONFIDENCE_THRESHOLD = 85;
+export const MEDIUM_CONFIDENCE_THRESHOLD = 60;
 
 // ---------------------------------------------------------------------------
 // Copy constants
@@ -198,6 +203,112 @@ export function sanitizeTransactionDescription(description: string): string {
     // Collapse whitespace
     .replace(/\s+/g, " ")
     .trim() || "Transaction";
+}
+
+export function initialReviewNotes(description: string, notes?: string | null): string | null {
+  const trimmedNotes = notes?.trim();
+  if (trimmedNotes) {
+    return trimmedNotes;
+  }
+
+  const cleanDescription = sanitizeTransactionDescription(description);
+  return cleanDescription === "Transaction" ? null : cleanDescription;
+}
+
+export function resolveValidCategoryId(
+  categoryId: number | null | undefined,
+  direction: "debit" | "credit",
+  scope: ExpenseScope,
+  categories: CategoryApi[] = []
+): number | null {
+  if (!categoryId || categoryId <= 0) {
+    return null;
+  }
+  if (categories.length === 0) {
+    return categoryId;
+  }
+  const txType = direction === "credit" ? "Income" : "Expense";
+  const valid = filterTransactionCategories(categories, txType, scope);
+  return valid.some((c) => c.id === categoryId) ? categoryId : null;
+}
+
+export function resolveInitialSuggestedCategoryId(
+  tx: ExtractedTransactionApi,
+  scope: ExpenseScope,
+  categories: CategoryApi[] = []
+): number | null {
+  const confidence = tx.categoryConfidence ?? 0;
+  if (confidence < HIGH_CONFIDENCE_THRESHOLD || !tx.suggestedCategoryId) {
+    return null;
+  }
+  return resolveValidCategoryId(tx.suggestedCategoryId, tx.direction, scope, categories);
+}
+
+export function getMediumConfidenceSuggestion(
+  tx: ReviewTransactionItem,
+  categories: CategoryApi[] = []
+): { categoryId: number; categoryName: string; confidence: number } | null {
+  if (tx.categoryId && tx.categoryId > 0) {
+    return null;
+  }
+  const confidence = tx.categoryConfidence ?? 0;
+  if (
+    !tx.suggestedCategoryId ||
+    confidence < MEDIUM_CONFIDENCE_THRESHOLD ||
+    confidence >= HIGH_CONFIDENCE_THRESHOLD
+  ) {
+    return null;
+  }
+  const validId = resolveValidCategoryId(tx.suggestedCategoryId, tx.direction, tx.scope, categories);
+  if (!validId) {
+    return null;
+  }
+  const matched = categories.find((c) => c.id === validId);
+  return {
+    categoryId: validId,
+    categoryName: matched?.name ?? tx.suggestedCategoryName ?? "Suggested",
+    confidence
+  };
+}
+
+export function buildInitialReviewTransactions(
+  rawTransactions: ExtractedTransactionApi[],
+  accountId: number | null,
+  accountName: string | null,
+  isSharedVault: boolean,
+  activeSharedVaultId?: number | null,
+  categories: CategoryApi[] = []
+): ReviewTransactionItem[] {
+  return rawTransactions.map((tx) => {
+    const isCredit = tx.direction === "credit";
+    const scope: ExpenseScope = isSharedVault && !isCredit ? "Shared" : "Personal";
+    const cleanDescription = sanitizeTransactionDescription(tx.description);
+    const preselectedCategoryId =
+      categories.length > 0 ? resolveInitialSuggestedCategoryId(tx, scope, categories) : null;
+    return {
+      ...tx,
+      accountId: tx.accountId ?? accountId ?? undefined,
+      accountName: tx.accountName ?? accountName ?? undefined,
+      categoryId: preselectedCategoryId,
+      description: cleanDescription,
+      notes: initialReviewNotes(tx.description, tx.notes),
+      scope,
+      sharedVaultId: scope === "Shared" && activeSharedVaultId ? activeSharedVaultId : undefined,
+      splitType: scope === "Shared" ? ALLOCATION_EQUAL : undefined
+    };
+  });
+}
+
+export function countMissingCategory(
+  transactions: ReviewTransactionItem[],
+  selectedIndices: Record<number, boolean>
+): number {
+  return transactions.reduce((count, tx, idx) => {
+    if (!selectedIndices[idx]) {
+      return count;
+    }
+    return !tx.categoryId || tx.categoryId <= 0 ? count + 1 : count;
+  }, 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -446,7 +557,8 @@ export function countConfiguredShared(
  */
 export function applyBulkPersonal(
   transactions: ReviewTransactionItem[],
-  selectedIndices: Record<number, boolean>
+  selectedIndices: Record<number, boolean>,
+  categories: CategoryApi[] = []
 ): ReviewTransactionItem[] {
   return transactions.map((tx, idx) => {
     if (!selectedIndices[idx]) {
@@ -456,6 +568,7 @@ export function applyBulkPersonal(
       ...tx,
       allocationAmounts: undefined,
       allocationPercentages: undefined,
+      categoryId: resolveValidCategoryId(tx.categoryId, tx.direction, "Personal", categories),
       participantVaults: undefined,
       scope: "Personal",
       sharedVaultId: undefined,
@@ -476,20 +589,23 @@ export function applyBulkShared(
     participantVaults: number[];
     sharedVaultId: number;
     splitType: SplitType;
-  }
+  },
+  categories: CategoryApi[] = []
 ): ReviewTransactionItem[] {
   return transactions.map((tx, idx) => {
     if (!selectedIndices[idx]) {
       return tx;
     }
+    const nextScope: ExpenseScope = tx.direction === "credit" ? "Personal" : "Shared";
     return {
       ...tx,
       allocationAmounts: config.allocationAmounts ? { ...config.allocationAmounts } : undefined,
       allocationPercentages: config.allocationPercentages ? { ...config.allocationPercentages } : undefined,
-      participantVaults: [...config.participantVaults],
-      scope: "Shared",
-      sharedVaultId: config.sharedVaultId,
-      splitType: config.splitType
+      categoryId: resolveValidCategoryId(tx.categoryId, tx.direction, nextScope, categories),
+      participantVaults: nextScope === "Shared" ? [...config.participantVaults] : undefined,
+      scope: nextScope,
+      sharedVaultId: nextScope === "Shared" ? config.sharedVaultId : undefined,
+      splitType: nextScope === "Shared" ? config.splitType : undefined
     };
   });
 }

@@ -1,5 +1,5 @@
 import { isValidIsoDate } from "@/lib/date";
-import type { TransactionPayloadApi } from "@/services/api/types";
+import type { CategoryApi, TransactionPayloadApi } from "@/services/api/types";
 
 export const ALLOCATION_EQUAL = "Equal";
 export const ALLOCATION_PERCENTAGE = "Percentage";
@@ -389,4 +389,35 @@ export function resolveSelectedAccountDisplay(params: {
   }
 
   return null;
+}
+
+export function filterTransactionCategories(
+  categories: CategoryApi[],
+  transactionType: TransactionKind,
+  expenseScope: ExpenseScope,
+  search = ""
+): CategoryApi[] {
+  const typeFiltered = categories.filter((category) => {
+    if (transactionType === "Income") {
+      return category.categoryType === "Income";
+    }
+
+    if (transactionType === "Expense" && expenseScope === "Shared") {
+      return category.categoryType !== "Income" && category.isSystem;
+    }
+
+    return category.categoryType !== "Income";
+  });
+
+  const normalizedSearch = search.trim().toLocaleLowerCase();
+  if (!normalizedSearch) {
+    return typeFiltered;
+  }
+
+  return typeFiltered.filter((category) =>
+    [category.name, category.parentCategory ?? "", category.categoryType, category.emoji]
+      .join(" ")
+      .toLocaleLowerCase()
+      .includes(normalizedSearch)
+  );
 }

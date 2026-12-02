@@ -2,18 +2,25 @@ import {
   applyBulkPersonal,
   applyBulkShared,
   buildApprovePayload,
+  buildInitialReviewTransactions,
   calculateReviewSummary,
   countConfiguredShared,
+  countMissingCategory,
   detectDuplicates,
   extractedToDraftPayload,
   filterByDateRange,
+  getMediumConfidenceSuggestion,
+  initialReviewNotes,
   isSharedConfigValid,
+  resolveInitialSuggestedCategoryId,
+  resolveValidCategoryId,
   sanitizeTransactionDescription,
   STATEMENT_IMPORT_COPY,
   validateDateRange,
   type ReviewTransactionItem
 } from "@/features/inbox/statementImportModel";
-import type { ExtractedTransactionApi } from "@/services/api/types";
+import { filterTransactionCategories } from "@/features/transactions/transactionFormModel";
+import type { CategoryApi, ExtractedTransactionApi } from "@/services/api/types";
 
 describe("statementImportModel", () => {
   describe("validateDateRange", () => {
@@ -687,6 +694,179 @@ describe("statementImportModel", () => {
         expect(payload.allocationMethod).toBe("Percentage");
         expect(payload.participantVaults).toEqual([1, 2]);
         expect(payload.percentageAllocations).toEqual({ "1": 50, "2": 50 });
+      });
+    });
+
+    describe("Statement review form alignment helpers", () => {
+      it("preserves explicit notes and falls back to sanitized description when notes are empty", () => {
+        expect(initialReviewNotes("• Swiggy Order", null)).toBe("Swiggy Order");
+        expect(initialReviewNotes("Starbucks Coffee", "Card payment at Terminal #402")).toBe(
+          "Card payment at Terminal #402"
+        );
+        expect(initialReviewNotes("", null)).toBeNull();
+      });
+
+      it("initializes Shared scope for debit transactions when active vault is Shared, keeping credits Personal", () => {
+        const extracted: ExtractedTransactionApi[] = [
+          { amount: 500, date: "2026-09-10", description: "• Dinner", direction: "debit", rawLine: "Dinner" },
+          { amount: 2500, date: "2026-09-11", description: "Refund", direction: "credit", rawLine: "Refund" }
+        ];
+
+        const sharedVaultItems = buildInitialReviewTransactions(extracted, 10, "Joint Card", true, 55);
+        expect(sharedVaultItems[0]?.scope).toBe("Shared");
+        expect(sharedVaultItems[0]?.sharedVaultId).toBe(55);
+        expect(sharedVaultItems[0]?.splitType).toBe("Equal");
+        expect(sharedVaultItems[0]?.notes).toBe("Dinner");
+        expect(sharedVaultItems[1]?.scope).toBe("Personal");
+        expect(sharedVaultItems[1]?.sharedVaultId).toBeUndefined();
+      });
+
+      it("counts selected transactions missing a valid categoryId", () => {
+        const items: ReviewTransactionItem[] = [
+          { amount: 100, categoryId: 4, date: "2026-09-01", description: "A", direction: "debit", rawLine: "A", scope: "Personal" },
+          { amount: 200, date: "2026-09-02", description: "B", direction: "debit", rawLine: "B", scope: "Personal" },
+          { amount: 300, categoryId: 0, date: "2026-09-03", description: "C", direction: "debit", rawLine: "C", scope: "Personal" }
+        ];
+
+        expect(countMissingCategory(items, { 0: true, 1: true, 2: false })).toBe(1);
+        expect(countMissingCategory(items, { 0: true, 1: true, 2: true })).toBe(2);
+        expect(countMissingCategory(items, { 0: true })).toBe(0);
+      });
+
+      it("filters categories by transaction type, shared system restriction, and search query", () => {
+        const categories: CategoryApi[] = [
+          { categoryType: "Expense", emoji: "🍔", id: 1, isSystem: true, name: "Food", parentCategory: "Dining" },
+          { categoryType: "Expense", emoji: "🎮", id: 2, isSystem: false, name: "Custom Gaming", parentCategory: null },
+          { categoryType: "Income", emoji: "💼", id: 3, isSystem: true, name: "Salary", parentCategory: null }
+        ];
+
+        expect(filterTransactionCategories(categories, "Income", "Personal").map((c) => c.id)).toEqual([3]);
+        expect(filterTransactionCategories(categories, "Expense", "Personal").map((c) => c.id)).toEqual([1, 2]);
+        expect(filterTransactionCategories(categories, "Expense", "Shared").map((c) => c.id)).toEqual([1]);
+        expect(filterTransactionCategories(categories, "Expense", "Personal", "gaming").map((c) => c.id)).toEqual([2]);
+      });
+    });
+
+    describe("Smart categorisation suggestions", () => {
+      const categories: CategoryApi[] = [
+        { categoryType: "Expense", emoji: "🛵", id: 1, isSystem: true, name: "Food Delivery", parentCategory: "Food & Drinks" },
+        { categoryType: "Expense", emoji: "🧋", id: 2, isSystem: false, name: "Custom Boba", parentCategory: null },
+        { categoryType: "Expense", emoji: "🛒", id: 3, isSystem: true, name: "Groceries", parentCategory: "Household" },
+        { categoryType: "Income", emoji: "💼", id: 4, isSystem: true, name: "Salary", parentCategory: null }
+      ];
+
+      it("preselects only high-confidence (85+) valid suggestions and leaves medium/low uncategorised", () => {
+        const extracted: ExtractedTransactionApi[] = [
+          {
+            amount: 450,
+            categoryConfidence: 90,
+            date: "2026-09-10",
+            description: "Swiggy",
+            direction: "debit",
+            rawLine: "Swiggy",
+            suggestedCategoryId: 1,
+            suggestedCategoryName: "Food Delivery",
+            suggestionSource: "history"
+          },
+          {
+            amount: 600,
+            categoryConfidence: 78,
+            date: "2026-09-11",
+            description: "Blinkit",
+            direction: "debit",
+            rawLine: "Blinkit",
+            suggestedCategoryId: 3,
+            suggestedCategoryName: "Groceries",
+            suggestionSource: "keyword"
+          },
+          {
+            amount: 200,
+            categoryConfidence: 35,
+            date: "2026-09-12",
+            description: "UPI PhonePe",
+            direction: "debit",
+            rawLine: "UPI PhonePe",
+            suggestedCategoryId: 1,
+            suggestedCategoryName: "Food Delivery",
+            suggestionSource: "ambiguous_upi"
+          }
+        ];
+
+        const items = buildInitialReviewTransactions(extracted, 1, "HDFC", false, null, categories);
+        expect(items[0]?.categoryId).toBe(1);
+        expect(items[1]?.categoryId).toBeNull();
+        expect(items[2]?.categoryId).toBeNull();
+
+        expect(getMediumConfidenceSuggestion(items[0]!, categories)).toBeNull();
+        expect(getMediumConfidenceSuggestion(items[1]!, categories)).toEqual({
+          categoryId: 3,
+          categoryName: "Groceries",
+          confidence: 78
+        });
+        expect(getMediumConfidenceSuggestion(items[2]!, categories)).toBeNull();
+      });
+
+      it("rejects custom categories on Shared Vaults and incompatible Income/Expense categories", () => {
+        const customForShared: ExtractedTransactionApi = {
+          amount: 250,
+          categoryConfidence: 92,
+          date: "2026-09-10",
+          description: "Boba",
+          direction: "debit",
+          rawLine: "Boba",
+          suggestedCategoryId: 2,
+          suggestedCategoryName: "Custom Boba",
+          suggestionSource: "history"
+        };
+        const expenseOnCredit: ExtractedTransactionApi = {
+          amount: 250,
+          categoryConfidence: 92,
+          date: "2026-09-10",
+          description: "Refund",
+          direction: "credit",
+          rawLine: "Refund",
+          suggestedCategoryId: 1,
+          suggestedCategoryName: "Food Delivery",
+          suggestionSource: "history"
+        };
+
+        expect(resolveInitialSuggestedCategoryId(customForShared, "Shared", categories)).toBeNull();
+        expect(resolveInitialSuggestedCategoryId(customForShared, "Personal", categories)).toBe(2);
+        expect(resolveInitialSuggestedCategoryId(expenseOnCredit, "Personal", categories)).toBeNull();
+      });
+
+      it("revalidates and clears custom categories when bulk-switching from Personal to Shared", () => {
+        const items: ReviewTransactionItem[] = [
+          {
+            amount: 300,
+            categoryId: 2, // Custom non-system category
+            date: "2026-09-10",
+            description: "Boba",
+            direction: "debit",
+            rawLine: "Boba",
+            scope: "Personal"
+          },
+          {
+            amount: 500,
+            categoryId: 1, // System category
+            date: "2026-09-10",
+            description: "Swiggy",
+            direction: "debit",
+            rawLine: "Swiggy",
+            scope: "Personal"
+          }
+        ];
+
+        const updated = applyBulkShared(
+          items,
+          { 0: true, 1: true },
+          { participantVaults: [1, 2], sharedVaultId: 20, splitType: "Equal" },
+          categories
+        );
+
+        expect(updated[0]?.categoryId).toBeNull();
+        expect(updated[1]?.categoryId).toBe(1);
+        expect(resolveValidCategoryId(4, "credit", "Personal", categories)).toBe(4);
       });
     });
   });

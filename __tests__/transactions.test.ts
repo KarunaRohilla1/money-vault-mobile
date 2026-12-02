@@ -1,3 +1,5 @@
+import * as XLSX from "xlsx";
+
 import { invalidateTransactionDependents } from "@/features/transactions/api";
 import { transactionIconName } from "@/features/transactions/transactionIconModel";
 import {
@@ -13,7 +15,17 @@ import {
   toggleId,
   transactionDisplayText
 } from "@/features/transactions/transactionFilterModel";
-import { buildMonths, groupMonthsByYear, transactionsToCsv } from "@/features/transactions/transactionHistoryModel";
+import {
+  adjacentMonth,
+  buildMonths,
+  filterTransactionsByDateRange,
+  groupMonthsByYear,
+  monthDateBounds,
+  transactionsToCsv,
+  transactionsToXlsxBase64,
+  transactionXlsxFilename,
+  validateExportDateRange
+} from "@/features/transactions/transactionHistoryModel";
 import { transactionLayout, transactionRowWidthRules, transactionSpacing, transactionWidthRules } from "@/features/transactions/transactionLayout";
 import {
   ALLOCATION_EQUAL,
@@ -246,6 +258,155 @@ describe("transaction history helpers", () => {
         }
       ])
     ).toContain("\"Starbucks \"\"Coffee\"\"\",\"Food\",\"HDFC, Salary\"");
+  });
+
+  it("navigates adjacent months within available bounds and computes month date bounds", () => {
+    const months = buildMonths("2026-04", "2026-07");
+    expect(adjacentMonth(months, "2026-06", "prev")).toBe("2026-05");
+    expect(adjacentMonth(months, "2026-06", "next")).toBe("2026-07");
+    expect(adjacentMonth(months, "2026-07", "next")).toBeNull();
+    expect(adjacentMonth(months, "2026-04", "prev")).toBeNull();
+    expect(adjacentMonth(months, "2026-01", "prev")).toBeNull();
+
+    expect(monthDateBounds("2026-02")).toEqual({ startDate: "2026-02-01", endDate: "2026-02-28" });
+    expect(monthDateBounds("2024-02")).toEqual({ startDate: "2024-02-01", endDate: "2024-02-29" });
+  });
+
+  it("validates export date ranges and inclusively filters boundary dates", () => {
+    expect(validateExportDateRange("2026-07-01", "2026-07-31")).toBeNull();
+    expect(validateExportDateRange("2026-07-15", "2026-07-15")).toBeNull();
+    expect(validateExportDateRange("2026-07-31", "2026-07-01")).toBe("Start date must be on or before the end date.");
+    expect(validateExportDateRange("", "2026-07-31")).toBe("Please select valid start and end dates.");
+
+    const sections = [
+      {
+        date: "2026-07-01",
+        label: "01 Jul",
+        received: 0,
+        spent: 100,
+        summary: "",
+        transactions: [
+          {
+            account: "HDFC",
+            amount: 100,
+            category: "Coffee",
+            categoryIcon: "coffee",
+            date: "2026-07-01",
+            direction: "debit" as const,
+            id: "1",
+            merchant: "Start Boundary",
+            shared: false,
+            title: "Start Boundary",
+            transactionType: "Expense",
+            type: "expense" as const
+          },
+          {
+            account: "HDFC",
+            amount: 200,
+            category: "Groceries",
+            categoryIcon: "cart",
+            date: "2026-07-31",
+            direction: "debit" as const,
+            id: "2",
+            merchant: "End Boundary",
+            shared: true,
+            sharedVaultName: "Home Vault",
+            title: "End Boundary",
+            transactionType: "Expense",
+            type: "expense" as const
+          },
+          {
+            account: "HDFC",
+            amount: 300,
+            category: "Shopping",
+            categoryIcon: "bag",
+            date: "2026-08-01",
+            direction: "debit" as const,
+            id: "3",
+            merchant: "Outside Range",
+            shared: false,
+            title: "Outside Range",
+            transactionType: "Expense",
+            type: "expense" as const
+          }
+        ]
+      }
+    ];
+
+    const filtered = filterTransactionsByDateRange(sections, "2026-07-01", "2026-07-31");
+    expect(filtered.map((item) => item.id)).toEqual(["1", "2"]);
+    expect(filterTransactionsByDateRange(sections, "2026-09-01", "2026-09-30")).toEqual([]);
+  });
+
+  it("generates a genuine XLSX workbook with expected columns and vault expense types", () => {
+    const base64 = transactionsToXlsxBase64([
+      {
+        account: "HDFC Salary",
+        amount: 450,
+        category: "Food Delivery",
+        categoryIcon: "food",
+        date: "2026-07-10",
+        direction: "debit",
+        id: "10",
+        merchant: "Swiggy Dinner",
+        shared: true,
+        sharedVaultName: "Home",
+        title: "Swiggy",
+        transactionType: "Expense",
+        type: "expense"
+      },
+      {
+        account: "ICICI",
+        amount: 50000,
+        category: "Salary",
+        categoryIcon: "cash",
+        date: "2026-07-01",
+        direction: "credit",
+        id: "11",
+        merchant: "Acme Corp",
+        shared: false,
+        title: "Salary",
+        transactionType: "Income",
+        type: "income"
+      }
+    ]);
+
+    const workbook = XLSX.read(base64, { type: "base64" });
+    expect(workbook.SheetNames).toEqual(["Transactions"]);
+    const sheet = workbook.Sheets["Transactions"]!;
+    const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet);
+
+    expect(rows).toEqual([
+      {
+        Account: "HDFC Salary",
+        Amount: 450,
+        Category: "Food Delivery",
+        Date: "2026-07-10",
+        "Description/Merchant": "Swiggy Dinner",
+        "Expense Type": "Shared (Home)",
+        Notes: "Swiggy Dinner",
+        Type: "Expense"
+      },
+      {
+        Account: "ICICI",
+        Amount: 50000,
+        Category: "Salary",
+        Date: "2026-07-01",
+        "Description/Merchant": "Acme Corp",
+        "Expense Type": "Personal",
+        Notes: "Acme Corp",
+        Type: "Income"
+      }
+    ]);
+    expect(transactionXlsxFilename("2026-07-01", "2026-07-31")).toBe(
+      "money-vault-transactions-2026-07-01-to-2026-07-31.xlsx"
+    );
+  });
+
+  it("scopes transaction queries by active vaultId", () => {
+    expect(queryKeys.transactions.list("vault-1", "{}")).not.toEqual(
+      queryKeys.transactions.list("vault-2", "{}")
+    );
   });
 
   it("keeps transaction history layout compact without wrapping filter chips", () => {

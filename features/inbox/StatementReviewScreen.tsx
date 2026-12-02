@@ -1,6 +1,6 @@
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Modal, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 
 import { Screen } from "@/components/layout/Screen";
@@ -18,24 +18,55 @@ import {
   applyBulkPersonal,
   applyBulkShared,
   buildApprovePayload,
+  buildInitialReviewTransactions,
   calculateReviewSummary,
   countConfiguredShared,
+  countMissingCategory,
   detectDuplicates,
   extractedToDraftPayload,
+  getMediumConfidenceSuggestion,
+  HIGH_CONFIDENCE_THRESHOLD,
   isSharedConfigValid,
+  resolveInitialSuggestedCategoryId,
   sanitizeTransactionDescription,
   STATEMENT_IMPORT_COPY,
   type ReviewTransactionItem
 } from "@/features/inbox/statementImportModel";
-import { useSettingsQuery } from "@/features/settings/api";
+import { useSettingsQuery, useSharedVaultMemberAccountsQuery } from "@/features/settings/api";
 import { useSharedExpensesQuery } from "@/features/shared/api";
+import {
+  AccountSelectorContent,
+  accountBalanceLabel,
+  DatePill,
+  DropdownField,
+  OptionList,
+  SearchField,
+  SegmentButton,
+  SplitButton,
+  SplitPreviewCard,
+  TypeTab
+} from "@/features/transactions/TransactionFormFields";
 import {
   ALLOCATION_EQUAL,
   ALLOCATION_FIXED,
   ALLOCATION_PERCENTAGE,
+  amountError,
+  defaultSplitValues,
+  filterTransactionCategories,
+  groupMemberAccountsByOwner,
+  hasTransactionFormErrors,
+  parseTransactionAmount,
+  rebalanceTwoParticipantAmounts,
+  rebalanceTwoParticipantPercentages,
+  resolveSelectedAccountDisplay,
+  splitPreview,
+  transactionFormErrors,
   type ExpenseScope,
   type SplitParticipant,
-  type SplitType
+  type SplitType,
+  type TransactionFormErrorMap,
+  type TransactionFormValues,
+  type TransactionKind
 } from "@/features/transactions/transactionFormModel";
 import { formatIsoDateOnly, todayLocalIso } from "@/lib/date";
 import { formatCurrency } from "@/lib/format";
@@ -48,7 +79,9 @@ import { theme } from "@/theme";
 export function StatementReviewScreen() {
   const router = useRouter();
   const token = useAuthStore((state) => state.token);
-  const vaultId = useAuthStore((state) => state.vault?.id ?? null);
+  const vault = useAuthStore((state) => state.vault);
+  const vaultId = vault?.id ?? null;
+  const isSharedVault = vault?.vaultType === "Shared";
   const authenticatedVault = useAuthStore((state) => state.authenticatedVault);
   const currencyCode = useSettingsStore((state) => state.currencyCode);
   const locale = useSettingsStore((state) => state.locale);
@@ -84,19 +117,39 @@ export function StatementReviewScreen() {
     () => (settingsQuery.data?.accessibleVaults ?? []).filter((v) => v.vaultType === "Shared"),
     [settingsQuery.data?.accessibleVaults]
   );
-  const defaultSharedVaultId = sharedVaults[0]?.id ?? 0;
+  const defaultSharedVaultId = isSharedVault && vaultId ? Number(vaultId) : (sharedVaults[0]?.id ?? 0);
 
-  // Editable transactions list with Personal as default scope
+  // Editable transactions list with active vault scope default and aligned description/notes
   const [transactions, setTransactions] = useState<ReviewTransactionItem[]>(() =>
-    rawTransactions.map((tx) => ({
-      ...tx,
-      accountId: tx.accountId ?? accountId ?? undefined,
-      accountName: tx.accountName ?? storedAccountName ?? undefined,
-      description: sanitizeTransactionDescription(tx.description),
-      notes: tx.notes || null,
-      scope: "Personal" as ExpenseScope
-    }))
+    buildInitialReviewTransactions(
+      rawTransactions,
+      accountId,
+      storedAccountName,
+      isSharedVault,
+      isSharedVault && vaultId ? Number(vaultId) : null,
+      categoriesQuery.data ?? []
+    )
   );
+  const [appliedInitialSuggestions, setAppliedInitialSuggestions] = useState(
+    () => (categoriesQuery.data?.length ?? 0) > 0
+  );
+
+  useEffect(() => {
+    const loadedCategories = categoriesQuery.data;
+    if (appliedInitialSuggestions || !loadedCategories || loadedCategories.length === 0) {
+      return;
+    }
+    setTransactions((prev) =>
+      prev.map((tx) => {
+        if (tx.categoryId && tx.categoryId > 0) {
+          return tx;
+        }
+        const suggestedId = resolveInitialSuggestedCategoryId(tx, tx.scope, loadedCategories);
+        return suggestedId ? { ...tx, categoryId: suggestedId } : tx;
+      })
+    );
+    setAppliedInitialSuggestions(true);
+  }, [appliedInitialSuggestions, categoriesQuery.data]);
 
   // Existing inbox drafts for duplicate detection
   const existingDrafts = useMemo(() => {
@@ -159,18 +212,99 @@ export function StatementReviewScreen() {
   // Edit Single Item State
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [editAccountId, setEditAccountId] = useState<number>(accountId ?? 0);
-  const [accountPickerOpen, setAccountPickerOpen] = useState(false);
+  const [editCategoryId, setEditCategoryId] = useState<number>(0);
+  const [categorySearch, setCategorySearch] = useState("");
+  const [editSelectorTarget, setEditSelectorTarget] = useState<"account" | "category" | "sharedVault" | null>(null);
   const [editDescription, setEditDescription] = useState("");
   const [editNotes, setEditNotes] = useState("");
   const [editAmount, setEditAmount] = useState("");
   const [editDate, setEditDate] = useState(todayLocalIso());
   const [editDirection, setEditDirection] = useState<"debit" | "credit">("debit");
-  const [editScope, setEditScope] = useState<ExpenseScope>("Personal");
+  const [editScope, setEditScope] = useState<ExpenseScope>(isSharedVault ? "Shared" : "Personal");
   const [editSharedVaultId, setEditSharedVaultId] = useState<number>(defaultSharedVaultId);
   const [editSplitType, setEditSplitType] = useState<SplitType>(ALLOCATION_EQUAL);
   const [editPercentages, setEditPercentages] = useState<Record<string, string>>({});
   const [editAmounts, setEditAmounts] = useState<Record<string, string>>({});
+  const [editErrors, setEditErrors] = useState<TransactionFormErrorMap>({});
   const [datePickerOpen, setDatePickerOpen] = useState(false);
+
+  const editTransactionType: TransactionKind = editDirection === "credit" ? "Income" : "Expense";
+  const isEditSharedExpense = editTransactionType === "Expense" && editScope === "Shared";
+  const editParsedAmount = amountError(editAmount) ? 0 : (parseTransactionAmount(editAmount) ?? 0);
+  const editCategoryOptions = filterTransactionCategories(categoriesQuery.data ?? [], editTransactionType, editScope);
+  const visibleEditCategoryOptions = filterTransactionCategories(
+    categoriesQuery.data ?? [],
+    editTransactionType,
+    editScope,
+    categorySearch
+  );
+  const selectedEditCategory = editCategoryOptions.find((c) => c.id === editCategoryId) ?? null;
+  const selectedEditSharedVault = isSharedVault
+    ? { id: Number(vaultId ?? 0), name: vault?.name ?? "Shared Vault" }
+    : (sharedVaults.find((v) => v.id === editSharedVaultId) ?? null);
+  const editActiveSharedVaultId = isSharedVault
+    ? (vaultId ? Number(vaultId) : null)
+    : (isEditSharedExpense && editSharedVaultId > 0 ? editSharedVaultId : null);
+  const memberAccountsQuery = useSharedVaultMemberAccountsQuery(
+    token,
+    editActiveSharedVaultId,
+    Boolean(editActiveSharedVaultId)
+  );
+  const memberAccounts = useMemo(() => memberAccountsQuery.data?.accounts ?? [], [memberAccountsQuery.data?.accounts]);
+  const groupedMemberAccounts = useMemo(
+    () => groupMemberAccountsByOwner(memberAccounts, authenticatedVault ? Number(authenticatedVault.id) : null),
+    [memberAccounts, authenticatedVault]
+  );
+  const selectedEditAccountDisplay = resolveSelectedAccountDisplay({
+    accountId: editAccountId,
+    ownAccounts: accounts,
+    memberAccounts,
+    historicalAccountName: effectiveAccountName,
+    balanceLabelFn: (acc) => accountBalanceLabel(acc, currencyCode, locale)
+  });
+  const editPreviewItems = splitPreview(editParsedAmount, editSplitType, participants, {
+    accountId: editAccountId,
+    allocationAmounts: editAmounts,
+    allocationPercentages: editPercentages,
+    amount: editAmount,
+    categoryId: editCategoryId,
+    date: editDate,
+    expenseScope: editScope,
+    notes: editNotes,
+    sharedVaultId: editSharedVaultId,
+    splitType: editSplitType,
+    transactionType: editTransactionType
+  });
+
+  useEffect(() => {
+    if (!isEditSharedExpense || participants.length === 0) {
+      return;
+    }
+
+    const hasMissingDefaults = participants.some(
+      (participant) =>
+        !(String(participant.id) in editAmounts) || !(String(participant.id) in editPercentages)
+    );
+
+    if (!hasMissingDefaults) {
+      return;
+    }
+
+    const defaults = defaultSplitValues(participants, editParsedAmount);
+    setEditAmounts(defaults.allocationAmounts);
+    setEditPercentages(defaults.allocationPercentages);
+  }, [editAmounts, editParsedAmount, editPercentages, isEditSharedExpense, participants]);
+
+  function clearEditError(field: keyof TransactionFormErrorMap) {
+    setEditErrors((current) => {
+      if (!current[field]) {
+        return current;
+      }
+      const next = { ...current };
+      delete next[field];
+      return next;
+    });
+  }
 
   const [importAction, setImportAction] = useState<"import" | "approve" | null>(null);
   const isImporting = importAction !== null;
@@ -210,7 +344,7 @@ export function StatementReviewScreen() {
   }
 
   function applyPersonalToSelected() {
-    setTransactions((prev) => applyBulkPersonal(prev, selectedIndices));
+    setTransactions((prev) => applyBulkPersonal(prev, selectedIndices, categoriesQuery.data ?? []));
     setOverwriteConfirmVisible(false);
     showToast(`Marked ${selectedCount} transaction${selectedCount === 1 ? "" : "s"} as Personal.`);
   }
@@ -257,17 +391,28 @@ export function StatementReviewScreen() {
 
     const participantIds = participants.map((p) => p.id);
     setTransactions((prev) =>
-      applyBulkShared(prev, selectedIndices, {
-        allocationAmounts: bulkAmounts,
-        allocationPercentages: bulkPercentages,
-        participantVaults: participantIds,
-        sharedVaultId: bulkSharedVaultId,
-        splitType: bulkSplitType
-      })
+      applyBulkShared(
+        prev,
+        selectedIndices,
+        {
+          allocationAmounts: bulkAmounts,
+          allocationPercentages: bulkPercentages,
+          participantVaults: participantIds,
+          sharedVaultId: bulkSharedVaultId,
+          splitType: bulkSplitType
+        },
+        categoriesQuery.data ?? []
+      )
     );
 
     setBulkSharedModalOpen(false);
     showToast(`Configured ${selectedCount} transaction${selectedCount === 1 ? "" : "s"} as Shared.`);
+  }
+
+  function applyMediumSuggestion(idx: number, categoryId: number) {
+    setTransactions((prev) =>
+      prev.map((tx, itemIdx) => (itemIdx === idx ? { ...tx, categoryId } : tx))
+    );
   }
 
   // --- Individual Edit Handlers ---
@@ -276,86 +421,127 @@ export function StatementReviewScreen() {
     const item = annotatedTransactions[idx];
     if (!item) return;
 
+    const nextScope: ExpenseScope =
+      item.direction === "credit" ? "Personal" : isSharedVault ? "Shared" : item.scope;
+    const vaultIdForEdit = isSharedVault && vaultId
+      ? Number(vaultId)
+      : (item.sharedVaultId || defaultSharedVaultId);
+
     setEditingIndex(idx);
     setEditAccountId(item.accountId ?? accountId ?? (accounts[0]?.id ?? 0));
+    setEditCategoryId(item.categoryId ?? 0);
+    setCategorySearch("");
+    setEditSelectorTarget(null);
     setEditDescription(item.description);
     setEditNotes(item.notes ?? "");
     setEditAmount(String(item.amount));
     setEditDate(item.date);
     setEditDirection(item.direction);
-    setEditScope(item.scope);
-    const vaultIdForEdit = item.sharedVaultId || defaultSharedVaultId;
+    setEditScope(nextScope);
     setEditSharedVaultId(vaultIdForEdit);
     setActiveSharedVaultId(vaultIdForEdit);
     setEditSplitType(item.splitType ?? ALLOCATION_EQUAL);
     setEditPercentages(item.allocationPercentages ? { ...item.allocationPercentages } : {});
     setEditAmounts(item.allocationAmounts ? { ...item.allocationAmounts } : {});
+    setEditErrors({});
+  }
+
+  function chooseEditTransactionType(type: TransactionKind) {
+    const nextDirection = type === "Income" ? "credit" : "debit";
+    setEditDirection(nextDirection);
+    setEditCategoryId(0);
+    clearEditError("categoryId");
+
+    if (type === "Income") {
+      setEditScope("Personal");
+      return;
+    }
+
+    if (isSharedVault) {
+      setEditScope("Shared");
+      if (vaultId) {
+        setEditSharedVaultId(Number(vaultId));
+      }
+    }
+  }
+
+  function chooseEditScope(scope: ExpenseScope) {
+    setEditScope(scope);
+    if (scope === "Shared") {
+      const targetVaultId = editSharedVaultId || defaultSharedVaultId;
+      if (targetVaultId) {
+        setEditSharedVaultId(targetVaultId);
+        setActiveSharedVaultId(targetVaultId);
+      }
+      const allowedSharedCategories = filterTransactionCategories(
+        categoriesQuery.data ?? [],
+        editTransactionType,
+        "Shared"
+      );
+      if (editCategoryId > 0 && !allowedSharedCategories.some((c) => c.id === editCategoryId)) {
+        setEditCategoryId(0);
+      }
+    }
   }
 
   function saveEdit() {
     if (editingIndex === null) return;
-    const parsedAmount = Number(editAmount.trim());
-    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
-      showToast("Enter a valid amount greater than zero.");
+
+    const effectiveScope: ExpenseScope =
+      editDirection === "credit" ? "Personal" : isSharedVault ? "Shared" : editScope;
+    const effectiveSharedVaultId =
+      effectiveScope === "Shared" ? (isSharedVault && vaultId ? Number(vaultId) : editSharedVaultId) : 0;
+
+    const formValues: TransactionFormValues = {
+      accountId: editAccountId,
+      allocationAmounts: editAmounts,
+      allocationPercentages: editPercentages,
+      amount: editAmount,
+      categoryId: editCategoryId,
+      date: editDate,
+      expenseScope: effectiveScope,
+      notes: editNotes,
+      sharedVaultId: effectiveSharedVaultId,
+      splitType: editSplitType,
+      transactionType: editTransactionType
+    };
+
+    const errors = transactionFormErrors(formValues, participants);
+    setEditErrors(errors);
+
+    if (hasTransactionFormErrors(errors)) {
       return;
     }
 
-    if (editScope === "Shared" && editDirection === "credit") {
-      showToast("Credit transactions cannot be shared.");
-      return;
-    }
-
-    if (editScope === "Shared") {
-      if (!editSharedVaultId) {
-        showToast("Please choose a shared vault.");
-        return;
-      }
-
-      if (editSplitType === ALLOCATION_PERCENTAGE) {
-        let total = 0;
-        for (const val of Object.values(editPercentages)) {
-          total += Number(val) || 0;
-        }
-        if (Math.abs(total - 100) > 0.01) {
-          showToast("Share percentages must total exactly 100%.");
-          return;
-        }
-      }
-
-      if (editSplitType === ALLOCATION_FIXED) {
-        let total = 0;
-        for (const val of Object.values(editAmounts)) {
-          total += Number(val) || 0;
-        }
-        if (Math.abs(total - parsedAmount) > 0.01) {
-          showToast(`Share amounts must total ${parsedAmount}.`);
-          return;
-        }
-      }
-    }
-
+    const parsedAmount = parseTransactionAmount(editAmount) ?? 0;
     const participantIds = participants.map((p) => p.id);
     const targetAccount = accounts.find((a) => a.id === editAccountId);
+    const targetMemberAccount = memberAccounts.find((a) => a.id === editAccountId);
 
     setTransactions((prev) => {
       const updated = [...prev];
       const target = updated[editingIndex];
       if (target) {
+        const trimmedNotes = editNotes.trim();
+        const nextDescription = sanitizeTransactionDescription(editDescription.trim() || trimmedNotes || target.description);
         updated[editingIndex] = {
           ...target,
           accountId: editAccountId,
-          accountName: targetAccount?.name ?? target.accountName,
-          allocationAmounts: editScope === "Shared" ? editAmounts : undefined,
-          allocationPercentages: editScope === "Shared" ? editPercentages : undefined,
+          accountName:
+            targetAccount?.name ??
+            (targetMemberAccount ? `${targetMemberAccount.name} (${targetMemberAccount.ownerDisplayName})` : target.accountName),
+          allocationAmounts: effectiveScope === "Shared" ? editAmounts : undefined,
+          allocationPercentages: effectiveScope === "Shared" ? editPercentages : undefined,
           amount: parsedAmount,
+          categoryId: editCategoryId,
           date: editDate,
-          description: sanitizeTransactionDescription(editDescription.trim() || target.description),
+          description: nextDescription,
           direction: editDirection,
-          notes: editNotes.trim() ? editNotes.trim() : null,
-          participantVaults: editScope === "Shared" ? participantIds : undefined,
-          scope: editScope,
-          sharedVaultId: editScope === "Shared" ? editSharedVaultId : undefined,
-          splitType: editScope === "Shared" ? editSplitType : undefined
+          notes: trimmedNotes ? trimmedNotes : null,
+          participantVaults: effectiveScope === "Shared" ? participantIds : undefined,
+          scope: effectiveScope,
+          sharedVaultId: effectiveScope === "Shared" ? effectiveSharedVaultId : undefined,
+          splitType: effectiveScope === "Shared" ? editSplitType : undefined
         };
       }
       return updated;
@@ -387,13 +573,12 @@ export function StatementReviewScreen() {
 
     try {
       const toImport = annotatedTransactions.filter((_, idx) => selectedIndices[idx]);
-      const defaultCategory = categoriesQuery.data?.[0]?.id ?? null;
 
       for (const item of toImport) {
         const itemAccountId = item.accountId ?? accountId;
         const accountObj = accounts.find((a) => a.id === itemAccountId);
         const draftPayload = extractedToDraftPayload(item, itemAccountId, accountObj?.name);
-        draftPayload.categoryId = item.categoryId ?? defaultCategory;
+        draftPayload.categoryId = item.categoryId ?? null;
         const isShared = item.scope === "Shared" && item.direction !== "credit";
         if (isShared && item.sharedVaultId) {
           draftPayload.beneficiaryVaultId = item.sharedVaultId;
@@ -435,6 +620,14 @@ export function StatementReviewScreen() {
       return;
     }
 
+    const missingCategoryCount = countMissingCategory(annotatedTransactions, selectedIndices);
+    if (missingCategoryCount > 0) {
+      const message = `Choose a category for ${missingCategoryCount} selected transaction${missingCategoryCount === 1 ? "" : "s"} before approving, or use Import to send them to Inbox.`;
+      setError(message);
+      showToast(message);
+      return;
+    }
+
     if (!accountId || (accountsQuery.isSuccess && !accounts.some((a) => a.id === accountId))) {
       setError("The selected account is invalid or does not belong to the active vault.");
       return;
@@ -445,13 +638,13 @@ export function StatementReviewScreen() {
 
     try {
       const toImport = annotatedTransactions.filter((_, idx) => selectedIndices[idx]);
-      const defaultCategory = categoriesQuery.data?.[0]?.id ?? null;
 
       for (const item of toImport) {
         const itemAccountId = item.accountId ?? accountId;
         const accountObj = accounts.find((a) => a.id === itemAccountId);
         // 1. Create capture draft with account
         const draftPayload = extractedToDraftPayload(item, itemAccountId, accountObj?.name);
+        draftPayload.categoryId = item.categoryId ?? null;
         const draftResponse = await createDraftMutation.mutateAsync(draftPayload);
         const draftId = draftResponse.draftTransaction?.id;
         if (!draftId) {
@@ -459,7 +652,7 @@ export function StatementReviewScreen() {
         }
 
         // 2. Approve draft with personal or shared allocation atomically
-        const approvePayload = buildApprovePayload(item, itemAccountId, defaultCategory);
+        const approvePayload = buildApprovePayload(item, itemAccountId, null);
         await approveDraftMutation.mutateAsync({
           body: approvePayload,
           draftId
@@ -625,6 +818,12 @@ export function StatementReviewScreen() {
           const isShared = tx.scope === "Shared";
           const isValidShared = isShared ? isSharedConfigValid(tx) : true;
           const vaultName = isShared ? sharedVaults.find((v) => v.id === tx.sharedVaultId)?.name ?? "Shared Vault" : "";
+          const categoryObj = tx.categoryId ? (categoriesQuery.data ?? []).find((c) => c.id === tx.categoryId) ?? null : null;
+          const isAutoSuggested =
+            Boolean(categoryObj) &&
+            tx.categoryId === tx.suggestedCategoryId &&
+            (tx.categoryConfidence ?? 0) >= HIGH_CONFIDENCE_THRESHOLD;
+          const mediumSuggestion = getMediumConfidenceSuggestion(tx, categoriesQuery.data ?? []);
 
           return (
             <View
@@ -678,6 +877,34 @@ export function StatementReviewScreen() {
                         {accounts.find((a) => a.id === (tx.accountId ?? accountId))?.name ?? tx.accountName ?? effectiveAccountName}
                       </Text>
                     </View>
+
+                    {/* Category Badge */}
+                    {categoryObj ? (
+                      <View className="rounded bg-background-muted px-2 py-0.5">
+                        <Text className="font-sans text-xs font-semibold text-text-muted">
+                          {categoryObj.emoji} {categoryObj.name}
+                          {isAutoSuggested ? " · Auto" : ""}
+                        </Text>
+                      </View>
+                    ) : (
+                      <View className="rounded bg-state-warning/15 px-2 py-0.5">
+                        <Text className="font-sans text-xs font-semibold text-state-warning">No category</Text>
+                      </View>
+                    )}
+
+                    {/* Medium-confidence explicit Apply Suggestion action */}
+                    {mediumSuggestion ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        className="flex-row items-center gap-1 rounded border border-brand/40 bg-brand-deep px-2 py-0.5 active:opacity-70"
+                        onPress={() => applyMediumSuggestion(idx, mediumSuggestion.categoryId)}
+                      >
+                        <MaterialCommunityIcons color={theme.colors.brand.soft} name="auto-fix" size={11} />
+                        <Text className="font-sans text-xs font-semibold text-brand-soft">
+                          Apply: {mediumSuggestion.categoryName} ({mediumSuggestion.confidence}%)
+                        </Text>
+                      </Pressable>
+                    ) : null}
 
                     {/* Classification Tag */}
                     {isShared ? (
@@ -925,254 +1152,182 @@ export function StatementReviewScreen() {
         </View>
       </Modal>
 
-      {/* --- Edit Single Transaction Modal --- */}
+      {/* --- Edit Single Transaction Modal (Aligned with Standard Transaction Form) --- */}
       <Modal animationType="fade" onRequestClose={() => setEditingIndex(null)} transparent visible={editingIndex !== null}>
         <View className="flex-1 justify-end bg-black/60">
           <View className="max-h-[92%] gap-4 rounded-t-3xl bg-background px-5 pb-8 pt-5">
             <View className="flex-row items-center justify-between">
-              <Text className="font-sans text-xl font-bold text-text">Edit Transaction</Text>
-              <Pressable hitSlop={8} onPress={() => setEditingIndex(null)}>
-                <MaterialCommunityIcons color={theme.colors.text.muted} name="close" size={22} />
+              <View className="flex-1">
+                <Text className="font-sans text-2xl font-bold text-text">Edit Transaction</Text>
+                <Text className="mt-1 font-sans text-sm text-text-muted">Update the selected transaction</Text>
+              </View>
+              <Pressable accessibilityLabel="Close transaction form" accessibilityRole="button" hitSlop={8} onPress={() => setEditingIndex(null)}>
+                <MaterialCommunityIcons color={theme.colors.text.DEFAULT} name="close" size={theme.icons.lg} />
               </Pressable>
             </View>
 
-            <ScrollView contentContainerClassName="gap-4 pb-4">
-              {/* Classification: Personal vs Shared */}
-              <View className="gap-1.5">
-                <Text className="font-sans text-xs font-bold uppercase text-text-muted">Classification</Text>
-                <View className="flex-row gap-2">
-                  <Pressable
-                    accessibilityRole="button"
-                    className={`flex-1 items-center justify-center rounded-lg border py-3 ${
-                      editScope === "Personal" ? "border-brand bg-brand-deep" : "border-surface-border bg-surface"
-                    }`}
-                    onPress={() => setEditScope("Personal")}
-                  >
-                    <Text className="font-sans text-sm font-semibold text-text">Personal</Text>
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    className={`flex-1 items-center justify-center rounded-lg border py-3 ${
-                      editScope === "Shared" ? "border-brand bg-brand-deep" : "border-surface-border bg-surface"
-                    }`}
-                    onPress={() => {
-                      if (editDirection === "credit") {
-                        showToast("Credit transactions cannot be shared.");
-                        return;
-                      }
-                      setEditScope("Shared");
-                    }}
-                  >
-                    <Text className="font-sans text-sm font-semibold text-text">Shared</Text>
-                  </Pressable>
-                </View>
+            <ScrollView contentContainerClassName="gap-3 pb-4">
+              {/* 1. Transaction Type (Expense / Income) */}
+              <View className="flex-row rounded-md border border-surface-border bg-surface p-0.5">
+                <TypeTab
+                  icon="arrow-down"
+                  label="Expense"
+                  selected={editTransactionType === "Expense"}
+                  onPress={() => chooseEditTransactionType("Expense")}
+                />
+                <TypeTab
+                  icon="arrow-up-right"
+                  label="Income"
+                  selected={editTransactionType === "Income"}
+                  onPress={() => chooseEditTransactionType("Income")}
+                />
               </View>
 
-              {/* Shared Vault & Split configuration if Shared */}
-              {editScope === "Shared" ? (
-                <View className="gap-3 rounded-xl border border-brand/30 bg-surface p-3.5">
-                  <Text className="font-sans text-xs font-bold uppercase text-brand-soft">Shared Configuration</Text>
+              {/* 2. Amount & 3. Date */}
+              <View className="items-center gap-2 py-2">
+                <View className="h-20 w-full flex-row items-center justify-center">
+                  <Text className="font-sans text-5xl font-bold leading-[64px] text-text">₹</Text>
+                  <TextInput
+                    accessibilityLabel="Transaction amount"
+                    className="h-20 min-w-24 max-w-64 px-1 font-sans text-5xl font-bold leading-[64px] text-text"
+                    inputMode="decimal"
+                    keyboardType="decimal-pad"
+                    onChangeText={(text) => {
+                      setEditAmount(text);
+                      clearEditError("amount");
+                    }}
+                    placeholder="0"
+                    placeholderTextColor={theme.colors.text.DEFAULT}
+                    textAlign="center"
+                    value={editAmount}
+                  />
+                </View>
+                <Text className={editErrors.amount ? "font-sans text-sm text-state-danger" : "font-sans text-base text-brand-soft"}>
+                  {editErrors.amount ?? "Enter amount"}
+                </Text>
+                <DatePill
+                  locale={locale}
+                  value={editDate}
+                  onPress={() => setDatePickerOpen(true)}
+                />
+                {editErrors.date ? <Text className="font-sans text-xs text-state-danger">{editErrors.date}</Text> : null}
+              </View>
 
-                  {/* Vault Selector */}
-                  <View className="gap-1.5">
-                    <Text className="font-sans text-xs text-text-muted">Shared Vault</Text>
-                    {sharedVaults.map((vault) => {
-                      const isSelected = vault.id === editSharedVaultId;
-                      return (
-                        <Pressable
-                          key={vault.id}
-                          className={`flex-row items-center justify-between rounded-lg border p-2.5 ${
-                            isSelected ? "border-brand bg-brand-deep" : "border-surface-border bg-background"
-                          }`}
-                          onPress={() => {
-                            setEditSharedVaultId(vault.id);
-                            setActiveSharedVaultId(vault.id);
-                          }}
-                        >
-                          <Text className="font-sans text-sm font-semibold text-text">{vault.name}</Text>
-                          {isSelected ? (
-                            <MaterialCommunityIcons color={theme.colors.brand.DEFAULT} name="check-circle" size={16} />
-                          ) : null}
-                        </Pressable>
-                      );
-                    })}
-                  </View>
+              {/* 4. Category */}
+              <DropdownField
+                icon={selectedEditCategory?.emoji ?? "coffee-outline"}
+                label="Category"
+                subtitle={selectedEditCategory?.parentCategory ?? selectedEditCategory?.categoryType ?? "Choose category"}
+                title={selectedEditCategory ? `${selectedEditCategory.emoji} ${selectedEditCategory.name}` : "Choose category"}
+                error={editErrors.categoryId}
+                onPress={() => setEditSelectorTarget("category")}
+              />
 
-                  {/* Split Type Selector */}
-                  <View className="gap-1.5">
-                    <Text className="font-sans text-xs text-text-muted">Split Method</Text>
-                    <View className="flex-row gap-2">
-                      {[ALLOCATION_EQUAL, ALLOCATION_PERCENTAGE, ALLOCATION_FIXED].map((type) => {
-                        const isSelected = editSplitType === type;
-                        return (
-                          <Pressable
-                            key={type}
-                            className={`flex-1 items-center justify-center rounded-lg border py-2 ${
-                              isSelected ? "border-brand bg-brand-deep" : "border-surface-border bg-background"
-                            }`}
-                            onPress={() => setEditSplitType(type as SplitType)}
-                          >
-                            <Text className="font-sans text-xs font-semibold text-text">{type}</Text>
-                          </Pressable>
-                        );
-                      })}
-                    </View>
-                  </View>
+              {/* 5. Account (Paid From) */}
+              <DropdownField
+                icon="bank-outline"
+                label="Account (Paid From)"
+                subtitle={selectedEditAccountDisplay ? selectedEditAccountDisplay.subtitle : "Choose account"}
+                title={selectedEditAccountDisplay?.name ?? "Choose account"}
+                error={editErrors.accountId}
+                onPress={() => setEditSelectorTarget("account")}
+              />
 
-                  {/* Split Allocations */}
-                  {editSplitType === ALLOCATION_PERCENTAGE ? (
-                    <View className="gap-2">
-                      <Text className="font-sans text-xs text-text-muted">Percentages (Must Total 100%)</Text>
-                      {participants.map((p) => {
-                        const key = String(p.id);
-                        return (
-                          <View key={p.id} className="flex-row items-center justify-between gap-2">
-                            <Text className="font-sans text-xs font-semibold text-text">
-                              {p.name} {p.isCurrent ? "(You)" : ""}
-                            </Text>
-                            <View className="flex-row items-center gap-1">
-                              <TextInput
-                                className="h-8 w-16 rounded border border-surface-border bg-background px-2 text-right font-sans text-xs text-text"
-                                inputMode="numeric"
-                                keyboardType="numeric"
-                                onChangeText={(text) =>
-                                  setEditPercentages((prev) => ({ ...prev, [key]: text }))
-                                }
-                                value={editPercentages[key] ?? ""}
-                              />
-                              <Text className="font-sans text-xs text-text-muted">%</Text>
-                            </View>
-                          </View>
-                        );
-                      })}
-                    </View>
-                  ) : editSplitType === ALLOCATION_FIXED ? (
-                    <View className="gap-2">
-                      <Text className="font-sans text-xs text-text-muted">
-                        Amounts (Must Total {editAmount})
-                      </Text>
-                      {participants.map((p) => {
-                        const key = String(p.id);
-                        return (
-                          <View key={p.id} className="flex-row items-center justify-between gap-2">
-                            <Text className="font-sans text-xs font-semibold text-text">
-                              {p.name} {p.isCurrent ? "(You)" : ""}
-                            </Text>
-                            <View className="flex-row items-center gap-1">
-                              <TextInput
-                                className="h-8 w-24 rounded border border-surface-border bg-background px-2 text-right font-sans text-xs text-text"
-                                inputMode="decimal"
-                                keyboardType="numeric"
-                                onChangeText={(text) =>
-                                  setEditAmounts((prev) => ({ ...prev, [key]: text }))
-                                }
-                                value={editAmounts[key] ?? ""}
-                              />
-                            </View>
-                          </View>
-                        );
-                      })}
+              {/* 6. Expense Type (Personal / Shared) */}
+              {editTransactionType === "Expense" ? (
+                <View className="gap-2">
+                  <Text className="font-sans text-sm font-semibold text-text">Expense Type</Text>
+                  {isSharedVault ? (
+                    <View className="rounded-md border border-brand bg-brand-deep px-3 py-2">
+                      <Text className="font-sans text-sm font-semibold text-text">Shared</Text>
+                      <Text className="font-sans text-xs text-text-muted">Shared vault is active</Text>
                     </View>
                   ) : (
-                    <View className="rounded border border-surface-border bg-background p-2">
-                      <Text className="font-sans text-xs text-text-muted">
-                        Split equally among {participants.length} members ({participants.map((p) => p.name).join(", ")})
-                      </Text>
+                    <View className="flex-row rounded-md border border-surface-border bg-surface p-0.5">
+                      {(["Personal", "Shared"] as const).map((scope) => (
+                        <SegmentButton
+                          key={scope}
+                          label={scope}
+                          selected={editScope === scope}
+                          onPress={() => chooseEditScope(scope)}
+                        />
+                      ))}
                     </View>
                   )}
                 </View>
               ) : null}
 
-              {/* Description */}
-              <View className="gap-1">
-                <Text className="font-sans text-xs font-bold uppercase text-text-muted">Description</Text>
-                <TextInput
-                  className="rounded-lg border border-surface-border bg-surface px-4 py-3 font-sans text-base text-text"
-                  onChangeText={setEditDescription}
-                  value={editDescription}
-                />
-              </View>
+              {/* 7. Shared Configuration (Shared Vault, Split Type, Split Preview) */}
+              {isEditSharedExpense ? (
+                <>
+                  <DropdownField
+                    disabled={isSharedVault}
+                    icon="account-group-outline"
+                    label="Shared Vault"
+                    subtitle={`${participants.length} ${participants.length === 1 ? "member" : "members"}`}
+                    title={selectedEditSharedVault?.name ?? "Choose shared vault"}
+                    error={editErrors.sharedVaultId}
+                    onPress={() => setEditSelectorTarget("sharedVault")}
+                  />
+                  <View className="gap-2">
+                    <Text className="font-sans text-sm font-semibold text-text">Split Type</Text>
+                    <View className="flex-row rounded-md border border-surface-border bg-surface p-0.5">
+                      <SplitButton
+                        icon="equal"
+                        label="Equal"
+                        selected={editSplitType === ALLOCATION_EQUAL}
+                        onPress={() => setEditSplitType(ALLOCATION_EQUAL)}
+                      />
+                      <SplitButton
+                        icon="percent-outline"
+                        label="Percentage"
+                        selected={editSplitType === ALLOCATION_PERCENTAGE}
+                        onPress={() => setEditSplitType(ALLOCATION_PERCENTAGE)}
+                      />
+                      <SplitButton
+                        icon="currency-inr"
+                        label="Fixed Amount"
+                        selected={editSplitType === ALLOCATION_FIXED}
+                        onPress={() => setEditSplitType(ALLOCATION_FIXED)}
+                      />
+                    </View>
+                  </View>
+                  <SplitPreviewCard
+                    currencyCode={currencyCode}
+                    error={editErrors.split}
+                    isLoading={sharedExpensesQuery.isLoading}
+                    isQueryError={sharedExpensesQuery.isError}
+                    items={editPreviewItems}
+                    locale={locale}
+                    splitType={editSplitType}
+                    values={{ allocationAmounts: editAmounts, allocationPercentages: editPercentages }}
+                    onAmountChange={(participantId, value) => {
+                      setEditAmounts((prev) =>
+                        rebalanceTwoParticipantAmounts(participants, prev, participantId, value, editParsedAmount)
+                      );
+                      clearEditError("split");
+                    }}
+                    onPercentageChange={(participantId, value) => {
+                      setEditPercentages((prev) =>
+                        rebalanceTwoParticipantPercentages(participants, prev, participantId, value)
+                      );
+                      clearEditError("split");
+                    }}
+                    onRetry={() => sharedExpensesQuery.refetch()}
+                  />
+                </>
+              ) : null}
 
-              {/* Notes */}
-              <View className="gap-1">
-                <Text className="font-sans text-xs font-bold uppercase text-text-muted">Notes</Text>
+              {/* 8. Notes (Standard Form Add Note) */}
+              <View className="rounded-lg border border-dashed border-brand-muted bg-surface px-4 py-3">
                 <TextInput
-                  className="rounded-lg border border-surface-border bg-surface px-4 py-3 font-sans text-base text-text"
+                  className="min-h-10 font-sans text-base text-text"
+                  multiline
                   onChangeText={setEditNotes}
-                  placeholder="Optional notes or details"
-                  placeholderTextColor={theme.colors.text.subtle}
+                  placeholder="Add Note (optional)"
+                  placeholderTextColor={theme.colors.brand.soft}
                   value={editNotes}
                 />
-              </View>
-
-              {/* Amount */}
-              <View className="gap-1">
-                <Text className="font-sans text-xs font-bold uppercase text-text-muted">Amount</Text>
-                <TextInput
-                  className="rounded-lg border border-surface-border bg-surface px-4 py-3 font-sans text-base text-text"
-                  inputMode="decimal"
-                  keyboardType="numeric"
-                  onChangeText={setEditAmount}
-                  value={editAmount}
-                />
-              </View>
-
-              {/* Direction */}
-              <View className="gap-1">
-                <Text className="font-sans text-xs font-bold uppercase text-text-muted">Direction</Text>
-                <View className="flex-row gap-2">
-                  <Pressable
-                    accessibilityRole="button"
-                    className={`flex-1 items-center justify-center rounded-lg border py-3 ${
-                      editDirection === "debit" ? "border-brand bg-brand-deep" : "border-surface-border bg-surface"
-                    }`}
-                    onPress={() => setEditDirection("debit")}
-                  >
-                    <Text className="font-sans text-sm font-semibold text-text">Debit (Expense)</Text>
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    className={`flex-1 items-center justify-center rounded-lg border py-3 ${
-                      editDirection === "credit" ? "border-brand bg-brand-deep" : "border-surface-border bg-surface"
-                    }`}
-                    onPress={() => {
-                      setEditDirection("credit");
-                      setEditScope("Personal"); // credit cannot be shared
-                    }}
-                  >
-                    <Text className="font-sans text-sm font-semibold text-text">Credit (Income)</Text>
-                  </Pressable>
-                </View>
-              </View>
-
-              {/* Date */}
-              <View className="gap-1">
-                <Text className="font-sans text-xs font-bold uppercase text-text-muted">Date</Text>
-                <Pressable
-                  accessibilityRole="button"
-                  className="h-12 flex-row items-center justify-between rounded-lg border border-surface-border bg-surface px-4"
-                  onPress={() => setDatePickerOpen(true)}
-                >
-                  <Text className="font-sans text-base font-semibold text-text">
-                    {formatIsoDateOnly(editDate, locale, { day: "numeric", month: "short", year: "numeric" })}
-                  </Text>
-                  <MaterialCommunityIcons color={theme.colors.text.muted} name="calendar" size={theme.icons.sm} />
-                </Pressable>
-              </View>
-
-              {/* Account Selection */}
-              <View className="gap-1">
-                <Text className="font-sans text-xs font-bold uppercase text-text-muted">Account</Text>
-                <Pressable
-                  accessibilityRole="button"
-                  className="h-12 flex-row items-center justify-between rounded-lg border border-surface-border bg-surface px-4 active:opacity-70"
-                  onPress={() => setAccountPickerOpen(true)}
-                >
-                  <Text className="font-sans text-base font-semibold text-text">
-                    {accounts.find((a) => a.id === editAccountId)?.name ?? effectiveAccountName}
-                  </Text>
-                  <MaterialCommunityIcons color={theme.colors.text.muted} name="credit-card-outline" size={theme.icons.sm} />
-                </Pressable>
               </View>
 
               <View className="gap-2 pt-2">
@@ -1185,29 +1340,60 @@ export function StatementReviewScreen() {
       </Modal>
 
       {/* Account Picker Bottom Sheet for editing */}
-      <BottomSheet title="Select Account" visible={accountPickerOpen} onClose={() => setAccountPickerOpen(false)}>
-        <View className="gap-2 pb-6">
-          {accounts.map((acc) => (
-            <Pressable
-              key={acc.id}
-              className={`flex-row items-center justify-between rounded-xl border p-3.5 ${
-                acc.id === editAccountId ? "border-brand bg-brand-deep" : "border-surface-border bg-surface"
-              }`}
-              onPress={() => {
-                setEditAccountId(acc.id);
-                setAccountPickerOpen(false);
-              }}
-            >
-              <View>
-                <Text className="font-sans text-base font-semibold text-text">{acc.name}</Text>
-                <Text className="font-sans text-xs text-text-muted">{acc.type}</Text>
-              </View>
-              {acc.id === editAccountId ? (
-                <MaterialCommunityIcons color={theme.colors.brand.DEFAULT} name="check" size={theme.icons.sm} />
-              ) : null}
-            </Pressable>
-          ))}
-        </View>
+      <BottomSheet title="Choose Account" visible={editSelectorTarget === "account"} onClose={() => setEditSelectorTarget(null)}>
+        <AccountSelectorContent
+          currencyCode={currencyCode}
+          groupedMemberAccounts={groupedMemberAccounts}
+          locale={locale}
+          ownAccounts={accounts}
+          onSelect={(id) => {
+            setEditAccountId(id);
+            clearEditError("accountId");
+            setEditSelectorTarget(null);
+          }}
+        />
+      </BottomSheet>
+
+      {/* Category Picker Bottom Sheet for editing */}
+      <BottomSheet title="Choose Category" visible={editSelectorTarget === "category"} onClose={() => setEditSelectorTarget(null)}>
+        <SearchField
+          value={categorySearch}
+          onChangeText={setCategorySearch}
+          onClear={() => setCategorySearch("")}
+        />
+        <OptionList
+          emptyMessage={categorySearch.trim() ? "No matching categories." : "No options available."}
+          options={visibleEditCategoryOptions.map((category) => ({
+            id: category.id,
+            icon: category.emoji,
+            subtitle: category.parentCategory ?? category.categoryType,
+            title: category.name
+          }))}
+          onSelect={(id) => {
+            setEditCategoryId(id);
+            clearEditError("categoryId");
+            setCategorySearch("");
+            setEditSelectorTarget(null);
+          }}
+        />
+      </BottomSheet>
+
+      {/* Shared Vault Picker Bottom Sheet for editing */}
+      <BottomSheet title="Choose Shared Vault" visible={editSelectorTarget === "sharedVault"} onClose={() => setEditSelectorTarget(null)}>
+        <OptionList
+          options={sharedVaults.map((sharedVault) => ({
+            id: sharedVault.id,
+            icon: "account-group-outline",
+            subtitle: "Shared vault",
+            title: sharedVault.name
+          }))}
+          onSelect={(id) => {
+            setEditSharedVaultId(id);
+            setActiveSharedVaultId(id);
+            clearEditError("sharedVaultId");
+            setEditSelectorTarget(null);
+          }}
+        />
       </BottomSheet>
 
       {/* Date Picker Bottom Sheet for editing */}
@@ -1217,7 +1403,10 @@ export function StatementReviewScreen() {
           selectedDate={editDate}
           setSelectedDate={setEditDate}
           onCancel={() => setDatePickerOpen(false)}
-          onConfirm={() => setDatePickerOpen(false)}
+          onConfirm={() => {
+            clearEditError("date");
+            setDatePickerOpen(false);
+          }}
         />
       </BottomSheet>
     </Screen>
